@@ -13,6 +13,7 @@ const pasteBtn = $("pasteBtn");
 const viewBtn = $("viewBtn");
 const settingsBtn = $("settingsBtn");
 const settingsPanel = $("settingsPanel");
+const settingsDomain = $("settingsDomain");
 const cookieList = $("cookieList");
 const lsList = $("lsList");
 const ssList = $("ssList");
@@ -42,11 +43,19 @@ const saveProfileBtn = $("saveProfileBtn");
 const profileList = $("profileList");
 
 const sessionContent = $("sessionContent");
+const selectionSummary = $("selectionSummary");
+const openSettingsBtn = $("openSettingsBtn");
+
+const confirmOverlay = $("confirmOverlay");
+const confirmTitle = $("confirmTitle");
+const confirmMsg = $("confirmMsg");
+const confirmCancel = $("confirmCancel");
+const confirmOk = $("confirmOk");
 
 /* ============================================================
-   CONSTANTS
+   CONSTANTS + ICONS
    ============================================================ */
-const DEFAULT_SELECTED_COOKIES = [];
+const DEFAULT_SELECTED = [];
 
 const COPY_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 0 2 2v1"></path></svg>';
@@ -54,12 +63,27 @@ const CHECK_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 const TRASH_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+const EDIT_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path></svg>';
+const EYE_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const EYE_OFF_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 1 12s4 8 11 8a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg>';
+const EXTERNAL_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
+
+const VALID_SAME_SITE = new Set([
+  "no_restriction",
+  "lax",
+  "strict",
+  "unspecified",
+]);
 
 /* ============================================================
    PROMISIFIED CHROME API WRAPPERS
    ============================================================ */
-/* Cache the active tab for the popup's lifetime. chrome.tabs.query is async
-   and was called in nearly every handler; caching removes repeated round-trips. */
+/* Cache the active tab for the popup's lifetime; refreshed on
+   tab activation / navigation events. */
 let _cachedTab = null;
 
 function getCurrentTab() {
@@ -72,8 +96,6 @@ function getCurrentTab() {
   });
 }
 
-/* The popup is short-lived, but if the user switches tabs while it's open we
-   must refresh the cache so actions target the newly-active tab. */
 chrome.tabs.onActivated.addListener(() => {
   _cachedTab = null;
 });
@@ -102,9 +124,15 @@ function getStorage(keys) {
   });
 }
 
+/* Surfaces chrome.storage errors (e.g. QUOTA_BYTES) instead of
+   silently resolving. */
 function setStorage(obj) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set(obj, () => resolve());
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.set(obj, () => {
+      const err = chrome.runtime.lastError;
+      if (err) reject(new Error(err.message));
+      else resolve();
+    });
   });
 }
 
@@ -155,24 +183,51 @@ async function getCurrentDomain() {
   return tab && tab.url ? getDomainFromUrl(tab.url) : null;
 }
 
-function showStatus(message, type) {
+/* Chrome blocks script injection on chrome://, the Web Store and
+   some internal pages. Map raw API errors to an honest explanation. */
+function friendlyScriptError(raw) {
+  const msg = String(raw || "");
+  if (
+    /cannot access|chrome:\/\/|gallery|cannot be scripted|extensions gallery|permission|denied|about:|edge:\/\//i.test(
+      msg,
+    )
+  ) {
+    return "This page doesn't allow extensions to read storage (Chrome blocks script access on internal and restricted pages). Cookies still work.";
+  }
+  return `Storage access failed: ${msg}`;
+}
+
+/* ---------- Status / toast ---------- */
+let _statusTimer = null;
+
+function hideStatus() {
+  clearTimeout(_statusTimer);
+  _statusTimer = null;
+  statusEl.className = "status";
+  statusEl.textContent = "";
+}
+
+function showStatus(message, type = "info", { sticky = false } = {}) {
+  clearTimeout(_statusTimer);
   statusEl.className = `status show ${type}`;
   statusEl.textContent = "";
   const msgNode = document.createElement("span");
-  /* Safe text rendering: split on newlines, insert <br> between text nodes.
-     Never use innerHTML — cookie/storage names flow here and could contain markup. */
-  const lines = String(message).split("\n");
-  lines.forEach((line, i) => {
-    if (i > 0) msgNode.appendChild(document.createElement("br"));
-    msgNode.appendChild(document.createTextNode(line));
-  });
+  /* Safe text rendering: split on newlines, insert <br> between
+     text nodes. Never innerHTML — cookie/storage names flow here. */
+  String(message)
+    .split("\n")
+    .forEach((line, i) => {
+      if (i > 0) msgNode.appendChild(document.createElement("br"));
+      msgNode.appendChild(document.createTextNode(line));
+    });
   statusEl.appendChild(msgNode);
   const closeBtn = statusClose.cloneNode(true);
-  closeBtn.addEventListener("click", () => {
-    statusEl.className = "status";
-    statusEl.textContent = "";
-  });
+  closeBtn.addEventListener("click", hideStatus);
   statusEl.appendChild(closeBtn);
+  /* Errors stay until dismissed; everything else auto-dismisses. */
+  if (!sticky && type !== "error") {
+    _statusTimer = setTimeout(hideStatus, 4500);
+  }
 }
 
 function copyToClipboard(text) {
@@ -230,98 +285,307 @@ function formatCount(ms) {
   return sec + "s";
 }
 
-function buildClipboardText(storedCookies) {
-  const entries = Object.entries(storedCookies);
-  if (entries.length === 0) return "";
-  return entries.map(([name, value]) => `${name}\n${value}`).join("\n\n");
-}
-
 function summarizeCounts(ck, lk, sk) {
   const parts = [];
   if (ck > 0) parts.push(`${ck} cookie${ck > 1 ? "s" : ""}`);
   if (lk > 0) parts.push(`${lk} localStorage item${lk > 1 ? "s" : ""}`);
   if (sk > 0) parts.push(`${sk} sessionStorage item${sk > 1 ? "s" : ""}`);
-  return parts.join(", ");
+  return parts.join(", ") || "nothing";
 }
 
 /* ============================================================
-   TAB SWITCHING
+   COOKIE IDENTITY + DESCRIPTORS
+   Cookies are keyed by name|domain|path so same-named cookies on
+   different paths/domains stay distinct through select/copy/paste.
    ============================================================ */
-const tabBtns = document.querySelectorAll(".tab");
-const tabPanels = document.querySelectorAll(".tab-panel");
+const cookieId = (c) => `${c.name}|${c.domain}|${c.path}`;
 
-function switchTab(tabName) {
-  tabBtns.forEach((t) => {
-    const active = t.dataset.tab === tabName;
-    t.classList.toggle("active", active);
-    t.setAttribute("aria-selected", active);
+function descFromCookie(c) {
+  return {
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    secure: c.secure,
+    httpOnly: c.httpOnly,
+    sameSite: c.sameSite,
+    expirationDate: c.expirationDate ?? null,
+    hostOnly: c.hostOnly,
+    storeId: c.storeId,
+  };
+}
+
+/* Normalize both storage formats:
+   new  -> [{ name, value, domain, path, ... }]
+   old  -> { name: value }  (legacy storedCookies / old profiles) */
+function normalizeCookies(cookies) {
+  if (Array.isArray(cookies)) return cookies;
+  return Object.entries(cookies || {}).map(([name, value]) => ({
+    name,
+    value,
+  }));
+}
+
+/* Backwards-compatible selection check: new entries are full
+   identities; legacy entries are bare names that match any cookie. */
+function isCookieSelected(selected, desc) {
+  return selected.includes(cookieId(desc)) || selected.includes(desc.name);
+}
+
+/* Details for chrome.cookies.set when transplanting a cookie onto
+   the current site. Preserves path/secure/httpOnly/sameSite/expiry;
+   domain is only re-applied when the original was a domain cookie
+   that also covers the target host. */
+function buildSetDetails(desc, origin, host) {
+  const details = {
+    url: origin,
+    name: desc.name,
+    value: desc.value ?? "",
+    path: desc.path || "/",
+  };
+  if (desc.secure) details.secure = true;
+  if (desc.httpOnly) details.httpOnly = true;
+  if (desc.sameSite && VALID_SAME_SITE.has(desc.sameSite)) {
+    details.sameSite = desc.sameSite;
+  }
+  if (desc.expirationDate && desc.expirationDate * 1000 > Date.now()) {
+    details.expirationDate = Math.floor(desc.expirationDate);
+  }
+  if (desc.domain && desc.domain.startsWith(".")) {
+    const bare = desc.domain.slice(1);
+    if (host === bare || host.endsWith("." + bare)) {
+      details.domain = desc.domain;
+    }
+  }
+  return details;
+}
+
+/* URL used to edit/remove a specific cookie in place — built from
+   its own domain and path so we hit the right cookie, not a sibling
+   that happens to share the name. */
+function cookieUrl(desc) {
+  const host = (desc.domain || "").replace(/^\./, "");
+  const scheme = desc.secure ? "https://" : "http://";
+  return `${scheme}${host}${desc.path || "/"}`;
+}
+
+/* Details for in-place edit — preserves the cookie's original
+   domain attribute exactly (only sent for domain cookies). */
+function buildEditDetails(desc, newValue) {
+  const details = {
+    url: cookieUrl(desc),
+    name: desc.name,
+    value: newValue,
+    path: desc.path || "/",
+  };
+  if (desc.domain && desc.domain.startsWith(".")) {
+    details.domain = desc.domain;
+  }
+  if (desc.secure) details.secure = true;
+  if (desc.httpOnly) details.httpOnly = true;
+  if (desc.sameSite && VALID_SAME_SITE.has(desc.sameSite)) {
+    details.sameSite = desc.sameSite;
+  }
+  if (desc.expirationDate && desc.expirationDate * 1000 > Date.now()) {
+    details.expirationDate = Math.floor(desc.expirationDate);
+  }
+  return details;
+}
+
+/* ============================================================
+   CONFIRMATION UI
+   Modal for high-impact actions; two-step inline arm for small
+   row deletes (click once to arm, again to confirm — cancels on
+   timeout automatically).
+   ============================================================ */
+let _confirmResolve = null;
+
+function confirmDialog({ title, message, confirmLabel = "Confirm" }) {
+  return new Promise((resolve) => {
+    _confirmResolve = resolve;
+    confirmTitle.textContent = title;
+    confirmMsg.textContent = message;
+    confirmOk.textContent = confirmLabel;
+    confirmOverlay.hidden = false;
+    confirmCancel.focus();
   });
-  tabPanels.forEach((p) => p.classList.remove("active"));
-  const panel = $(`panel-${tabName}`);
-  if (panel) panel.classList.add("active");
+}
 
-  if (tabName === "session") renderSession();
-  if (tabName === "profiles") renderProfiles();
+function _closeConfirm(result) {
+  confirmOverlay.hidden = true;
+  const resolve = _confirmResolve;
+  _confirmResolve = null;
+  if (resolve) resolve(result);
+}
 
-  if (tabName !== "session" && sessionTimerInterval) {
-    clearInterval(sessionTimerInterval);
-    sessionTimerInterval = null;
+confirmOk.addEventListener("click", () => _closeConfirm(true));
+confirmCancel.addEventListener("click", () => _closeConfirm(false));
+confirmOverlay.addEventListener("click", (e) => {
+  if (e.target === confirmOverlay) _closeConfirm(false);
+});
+
+/* Two-step delete: first click arms (red), second confirms. */
+function armConfirm(btn, onConfirm) {
+  if (btn.dataset.armed === "1") {
+    clearTimeout(Number(btn.dataset.armTimer));
+    btn.dataset.armed = "";
+    btn.classList.remove("confirm");
+    btn.title = btn.dataset.origTitle;
+    onConfirm();
+    return;
+  }
+  btn.dataset.origTitle = btn.title;
+  btn.dataset.armed = "1";
+  btn.classList.add("confirm");
+  btn.title = "Click again to confirm";
+  btn.dataset.armTimer = String(
+    setTimeout(() => {
+      btn.dataset.armed = "";
+      btn.classList.remove("confirm");
+      btn.title = btn.dataset.origTitle;
+    }, 3000),
+  );
+}
+
+/* ============================================================
+   BUSY STATE — disable + spinner while an async op runs.
+   ============================================================ */
+async function withBusy(btn, task) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add("is-loading");
+  try {
+    await task();
+  } catch (err) {
+    showStatus(
+      err && err.message ? err.message : "Something went wrong.",
+      "error",
+    );
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("is-loading");
   }
 }
 
-tabBtns.forEach((tab) => {
-  tab.addEventListener("click", () => switchTab(tab.dataset.tab));
-  /* Keyboard navigation: arrow keys to move between tabs */
-  tab.addEventListener("keydown", (e) => {
-    const tabs = Array.from(tabBtns);
-    const idx = tabs.indexOf(tab);
-    if (e.key === "ArrowRight") {
-      e.preventDefault();
-      const next = tabs[(idx + 1) % tabs.length];
-      next.focus();
-      switchTab(next.dataset.tab);
-    } else if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-      prev.focus();
-      switchTab(prev.dataset.tab);
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      switchTab(tab.dataset.tab);
-    }
+/* ============================================================
+   TAB GROUPS — shared click/keyboard/ARIA logic for the main
+   tabs and both subtab groups (roving tabindex + arrow keys).
+   ============================================================ */
+function initTabGroup(selector, { onSwitch } = {}) {
+  const tabs = Array.from(document.querySelectorAll(selector));
+  let current = null;
+
+  function activate(tab) {
+    const name = tab.dataset.tab || tab.dataset.subtab;
+    tabs.forEach((t) => {
+      const on = t === tab;
+      t.classList.toggle("active", on);
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+      const panel = $(t.getAttribute("aria-controls"));
+      if (panel) panel.classList.toggle("active", on);
+    });
+    if (onSwitch && current !== name) onSwitch(name);
+    current = name;
+  }
+
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => activate(tab));
+    tab.addEventListener("keydown", (e) => {
+      const idx = tabs.indexOf(tab);
+      let target = null;
+      if (e.key === "ArrowRight") target = tabs[(idx + 1) % tabs.length];
+      else if (e.key === "ArrowLeft")
+        target = tabs[(idx - 1 + tabs.length) % tabs.length];
+      else if (e.key === "Home") target = tabs[0];
+      else if (e.key === "End") target = tabs[tabs.length - 1];
+      if (target) {
+        e.preventDefault();
+        target.focus();
+        activate(target);
+      }
+    });
   });
+
+  return { activate: (name) => activate(tabs.find((t) => (t.dataset.tab || t.dataset.subtab) === name)) };
+}
+
+let sessionTimerInterval = null;
+let _sessionCountdownNodes = null;
+
+const mainTabs = initTabGroup(".tab", {
+  onSwitch: (name) => {
+    const gp = $("panel-game");
+    if (gp) gp.classList.remove("active");
+    if (name === "session") renderSession();
+    if (name === "profiles") renderProfiles();
+    if (name !== "session" && sessionTimerInterval) {
+      clearInterval(sessionTimerInterval);
+      sessionTimerInterval = null;
+    }
+  },
 });
 
-/* ---------- Settings sub-tab switching ---------- */
-document.querySelectorAll(".subtab").forEach((subtab) => {
-  subtab.addEventListener("click", () => {
-    document
-      .querySelectorAll(".subtab")
-      .forEach((s) => s.classList.remove("active"));
-    document
-      .querySelectorAll(".subtab-panel")
-      .forEach((p) => p.classList.remove("active"));
-    subtab.classList.add("active");
-    $(`subtab-${subtab.dataset.subtab}`).classList.add("active");
+/* ---------- hidden game easter egg ---------- */
+/* The game panel has no tab — triple-click the logo to open it,
+   single-click the logo (or the ✕ inside) to go home. */
+let preGameTab = "cookies";
+function openGamePanel() {
+  const gp = $("panel-game");
+  if (!gp || gp.classList.contains("active")) return;
+  if (settingsPanel.classList.contains("show")) toggleSettingsPanel(false);
+  if (tokenBox.classList.contains("show")) hideTokenBox();
+  preGameTab =
+    (document.querySelector(".tab.active") || {}).dataset?.tab || "cookies";
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.remove("active");
+    t.setAttribute("aria-selected", "false");
+    t.tabIndex = -1;
   });
-});
+  document
+    .querySelectorAll(".tab-panel")
+    .forEach((p) => p.classList.remove("active"));
+  gp.classList.add("active");
+}
+function closeGamePanel() {
+  const gp = $("panel-game");
+  if (gp) gp.classList.remove("active");
+  mainTabs.activate(preGameTab);
+}
+function goHome() {
+  const gp = $("panel-game");
+  if (gp) gp.classList.remove("active");
+  if (settingsPanel.classList.contains("show")) toggleSettingsPanel(false);
+  mainTabs.activate("cookies");
+}
+const gameHideBtn = $("gameHideBtn");
+if (gameHideBtn) gameHideBtn.addEventListener("click", closeGamePanel);
+const brandLogo = $("brandLogo");
+if (brandLogo)
+  brandLogo.addEventListener("click", (e) => {
+    if (e.detail >= 3) openGamePanel();
+    else if (e.detail === 1) goHome();
+  });
+
+initTabGroup(".subtab-bar .subtab[data-subtab]");
 
 /* ============================================================
    PER-SITE SELECTION (cookies + storage)
+   Cookie selections store name|domain|path identities.
    ============================================================ */
 async function loadSelectedCookies() {
   const domain = await getCurrentDomain();
-  if (!domain) return DEFAULT_SELECTED_COOKIES;
+  if (!domain) return DEFAULT_SELECTED;
+  const result = await getStorage([`selectedCookies_${domain}`]);
   const key = `selectedCookies_${domain}`;
-  const result = await getStorage([key]);
-  return Array.isArray(result[key]) ? result[key] : DEFAULT_SELECTED_COOKIES;
+  return Array.isArray(result[key]) ? result[key] : DEFAULT_SELECTED;
 }
 
 async function saveSelectedCookies(selected) {
   const domain = await getCurrentDomain();
   if (!domain) return;
-  const key = `selectedCookies_${domain}`;
-  await setStorage({ [key]: selected });
+  await setStorage({ [`selectedCookies_${domain}`]: selected });
+  updateSelectionSummary();
 }
 
 async function loadSelectedStorage(type) {
@@ -335,8 +599,28 @@ async function loadSelectedStorage(type) {
 async function saveSelectedStorage(type, selected) {
   const domain = await getCurrentDomain();
   if (!domain) return;
-  const key = `selected${type}_${domain}`;
-  await setStorage({ [key]: selected });
+  await setStorage({ [`selected${type}_${domain}`]: selected });
+  updateSelectionSummary();
+}
+
+async function updateSelectionSummary() {
+  const domain = await getCurrentDomain();
+  if (!domain) {
+    selectionSummary.textContent = "No selectable data on this page";
+    return;
+  }
+  const result = await getStorage([
+    `selectedCookies_${domain}`,
+    `selectedLS_${domain}`,
+    `selectedSS_${domain}`,
+  ]);
+  const ck = (result[`selectedCookies_${domain}`] || []).length;
+  const lk = (result[`selectedLS_${domain}`] || []).length;
+  const sk = (result[`selectedSS_${domain}`] || []).length;
+  selectionSummary.textContent =
+    ck + lk + sk === 0
+      ? "Nothing selected — Copy will have nothing to grab"
+      : `Selected: ${summarizeCounts(ck, lk, sk)}`;
 }
 
 /* ============================================================
@@ -434,11 +718,10 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 
 /* ============================================================
    SHARED: Gather selected data + Apply data to site
+   Cookie gathering is independent of storage capture so
+   restricted pages (no scripting) still support cookie flows.
    ============================================================ */
 async function gatherSelectedData(tab) {
-  /* Batch all three selection reads into a single chrome.storage.local.get
-     call. Each loader otherwise calls getCurrentDomain() (a tab query) +
-     getStorage separately — 3 round-trips collapsed to 1. */
   const domain = getDomainFromUrl(tab.url);
   if (!domain) {
     return {
@@ -461,91 +744,112 @@ async function gatherSelectedData(tab) {
   ) {
     return {
       error:
-        "Nothing selected. Open settings to select cookies, localStorage, or sessionStorage.",
+        "Nothing selected. Click “Select data” to choose cookies or storage items first.",
     };
   }
 
-  const cookies = await getCookiesForUrl(tab.url);
-  const storedCookies = {};
-  selectedCookies.forEach((name) => {
-    const match = cookies.find((c) => c.name === name);
-    if (match) storedCookies[name] = match.value;
+  /* Cookies — always gathered, independent of scripting */
+  const pageCookies = await getCookiesForUrl(tab.url);
+  const matched = [];
+  const seen = new Set();
+  selectedCookies.forEach((entry) => {
+    if (entry.includes("|")) {
+      const c = pageCookies.find((c) => cookieId(c) === entry);
+      if (c && !seen.has(cookieId(c))) {
+        seen.add(cookieId(c));
+        matched.push(descFromCookie(c));
+      }
+    } else {
+      /* Legacy bare-name selection: gather every cookie with that name */
+      pageCookies
+        .filter((c) => c.name === entry)
+        .forEach((c) => {
+          if (!seen.has(cookieId(c))) {
+            seen.add(cookieId(c));
+            matched.push(descFromCookie(c));
+          }
+        });
+    }
   });
 
-  const storage = await captureStorage(tab);
-  if (storage._error) {
-    return {
-      error: `Storage capture failed: ${storage._error}. Remove & re-add extension.`,
-    };
-  }
-
+  /* Storage — only attempted when storage items were selected,
+     and failure never discards cookies already gathered. */
+  let storageError = null;
   const filteredLS = {};
-  selectedLS.forEach((key) => {
-    if (storage.localStorage[key] !== undefined)
-      filteredLS[key] = storage.localStorage[key];
-  });
   const filteredSS = {};
-  selectedSS.forEach((key) => {
-    if (storage.sessionStorage[key] !== undefined)
-      filteredSS[key] = storage.sessionStorage[key];
-  });
+  if (selectedLS.length > 0 || selectedSS.length > 0) {
+    const storage = await captureStorage(tab);
+    if (storage._error) {
+      storageError = friendlyScriptError(storage._error);
+    } else {
+      selectedLS.forEach((key) => {
+        if (storage.localStorage[key] !== undefined)
+          filteredLS[key] = storage.localStorage[key];
+      });
+      selectedSS.forEach((key) => {
+        if (storage.sessionStorage[key] !== undefined)
+          filteredSS[key] = storage.sessionStorage[key];
+      });
+    }
+  }
 
-  const ck = Object.keys(storedCookies).length;
+  const ck = matched.length;
   const lk = Object.keys(filteredLS).length;
   const sk = Object.keys(filteredSS).length;
 
   if (ck === 0 && lk === 0 && sk === 0) {
     return {
-      error: "No matching data found on this site. Check your selection.",
+      error: storageError
+        ? `No matching cookies found, and ${storageError}`
+        : "No matching data found on this site. Check your selection.",
     };
   }
 
   return {
     data: {
-      cookies: storedCookies,
+      cookies: matched,
       localStorage: filteredLS,
       sessionStorage: filteredSS,
     },
     counts: { ck, lk, sk },
+    storageError,
   };
 }
 
 async function applyDataToSite(tab, data) {
   const origin = getOriginFromUrl(tab.url);
-  const domain = getDomainFromUrl(tab.url);
-  const cookieNames = Object.keys(data.cookies || {});
+  const host = getDomainFromUrl(tab.url);
+  const descs = normalizeCookies(data.cookies);
 
   let cookieDone = 0;
-  let cookieFailed = 0;
   const failedNames = [];
 
-  if (cookieNames.length > 0) {
+  if (descs.length > 0) {
     const results = await Promise.all(
-      cookieNames.map((name) =>
-        setCookie({
-          url: origin,
-          name,
-          value: data.cookies[name],
-          path: "/",
-        }),
-      ),
+      descs.map((d) => setCookie(buildSetDetails(d, origin, host))),
     );
     results.forEach((cookie, i) => {
       if (cookie) cookieDone++;
-      else {
-        cookieFailed++;
-        failedNames.push(cookieNames[i]);
-      }
+      else failedNames.push(descs[i].name);
     });
   }
 
-  const counts = await injectStorage(
-    tab,
-    data.localStorage || {},
-    data.sessionStorage || {},
-  );
+  /* Storage injection skipped entirely when there's nothing to inject —
+     keeps cookie-only pastes working on script-restricted pages. */
+  const lsData = data.localStorage || {};
+  const ssData = data.sessionStorage || {};
+  let counts = { lsCount: 0, ssCount: 0 };
+  if (Object.keys(lsData).length > 0 || Object.keys(ssData).length > 0) {
+    counts = await injectStorage(tab, lsData, ssData);
+  }
 
-  return { cookieDone, cookieFailed, failedNames, counts, domain };
+  return {
+    cookieDone,
+    cookieFailed: failedNames.length,
+    failedNames,
+    counts,
+    domain: host,
+  };
 }
 
 async function maybeAutoReload(tab) {
@@ -554,7 +858,7 @@ async function maybeAutoReload(tab) {
 }
 
 /* ============================================================
-   COOKIE SELECTOR LIST (with edit + delete)
+   COOKIE SELECTOR LIST (edit + delete, identity-aware)
    ============================================================ */
 function renderCookieList(cookies, selected) {
   cookieList.innerHTML = "";
@@ -565,110 +869,75 @@ function renderCookieList(cookies, selected) {
     return;
   }
 
-  const uniqueNames = [...new Set(cookies.map((c) => c.name))].sort();
-  const cookieByName = {};
-  cookies.forEach((c) => {
-    if (!(c.name in cookieByName)) cookieByName[c.name] = c.value;
-  });
+  const descs = cookies
+    .map(descFromCookie)
+    .sort((a, b) =>
+      a.name === b.name
+        ? a.path.localeCompare(b.path)
+        : a.name.localeCompare(b.name),
+    );
 
-  const allSelected =
-    uniqueNames.length > 0 && uniqueNames.every((n) => selected.includes(n));
+  const checkboxes = [];
   const selectAllBar = document.createElement("div");
   selectAllBar.className = "select-all-bar";
   const selectAllBtn = document.createElement("button");
   selectAllBtn.className = "btn btn-small btn-secondary select-all-btn";
-  selectAllBtn.textContent = allSelected ? "Deselect All" : "Select All";
-  const checkboxes = [];
+  selectAllBtn.type = "button";
 
   function updateSelectAllLabel() {
     const allChecked =
       checkboxes.length > 0 && checkboxes.every((cb) => cb.checked);
-    selectAllBtn.textContent = allChecked ? "Deselect All" : "Select All";
+    selectAllBtn.textContent = allChecked ? "Deselect all" : "Select all";
   }
 
   selectAllBtn.addEventListener("click", () => {
     const allChecked = checkboxes.every((cb) => cb.checked);
     const newState = !allChecked;
     checkboxes.forEach((cb) => (cb.checked = newState));
-    saveSelectedCookies(newState ? uniqueNames : []);
+    saveSelectedCookies(newState ? descs.map(cookieId) : []);
     updateSelectAllLabel();
   });
   selectAllBar.appendChild(selectAllBtn);
   cookieList.appendChild(selectAllBar);
 
   const fragment = document.createDocumentFragment();
-  uniqueNames.forEach((name) => {
-    const isChecked = selected.includes(name);
-    const value = cookieByName[name] || "";
+  descs.forEach((desc) => {
+    const id = cookieId(desc);
+    const isChecked = isCookieSelected(selected, desc);
 
     const row = document.createElement("div");
     row.className = "cookie-toggle";
 
-    const label = document.createElement("span");
-    label.textContent = name;
-    label.style.cursor = "pointer";
-    label.title = "Click to edit value";
-    label.addEventListener("click", () => {
-      const input = document.createElement("input");
-      input.className = "cookie-edit-input";
-      input.type = "text";
-      input.value = value;
-      label.replaceWith(input);
-      input.focus();
-      input.select();
-
-      async function saveEdit() {
-        const newValue = input.value;
-        const tab = await getCurrentTab();
-        if (!tab || !tab.url) return;
-        const origin = getOriginFromUrl(tab.url);
-        const result = await setCookie({
-          url: origin,
-          name,
-          value: newValue,
-          path: "/",
-        });
-        input.replaceWith(label);
-        label.textContent = name;
-        if (result) {
-          showStatus(`Updated ${name}`, "success");
-          refreshCookieList();
-        } else {
-          showStatus(`Failed to update ${name}.`, "error");
-        }
-      }
-
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") saveEdit();
-        if (e.key === "Escape") {
-          input.replaceWith(label);
-          label.textContent = name;
-        }
-      });
-      input.addEventListener("blur", () => {
-        input.replaceWith(label);
-        label.textContent = name;
-      });
-    });
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "cookie-name-wrap";
+    const nameEl = document.createElement("span");
+    nameEl.className = "cookie-name";
+    nameEl.textContent = desc.name;
+    const metaEl = document.createElement("span");
+    metaEl.className = "cookie-meta";
+    metaEl.textContent = `${desc.domain} · ${desc.path}`;
+    nameWrap.appendChild(nameEl);
+    nameWrap.appendChild(metaEl);
 
     const actionsWrap = document.createElement("div");
     actionsWrap.className = "cookie-actions";
 
+    /* Copy value */
     const copyIconBtn = document.createElement("button");
-    copyIconBtn.className = "copy-icon";
+    copyIconBtn.className = "row-icon";
     copyIconBtn.type = "button";
-    copyIconBtn.title = `Copy ${name} value`;
-    copyIconBtn.setAttribute("aria-label", `Copy ${name} value`);
+    copyIconBtn.title = `Copy ${desc.name} value`;
+    copyIconBtn.setAttribute("aria-label", `Copy ${desc.name} value`);
     copyIconBtn.innerHTML = COPY_ICON_SVG;
     copyIconBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!value) {
-        showStatus(`No value for ${name}.`, "error");
+      if (!desc.value) {
+        showStatus(`No value for ${desc.name}.`, "error");
         return;
       }
-      copyToClipboard(value)
+      copyToClipboard(desc.value)
         .then(() => {
-          showStatus(`Copied ${name}`, "success");
+          showStatus(`Copied ${desc.name}`, "success");
           copyIconBtn.classList.add("copied");
           copyIconBtn.innerHTML = CHECK_ICON_SVG;
           setTimeout(() => {
@@ -676,41 +945,94 @@ function renderCookieList(cookies, selected) {
             copyIconBtn.innerHTML = COPY_ICON_SVG;
           }, 1200);
         })
-        .catch(() => showStatus(`Failed to copy ${name}.`, "error"));
+        .catch(() => showStatus(`Failed to copy ${desc.name}.`, "error"));
     });
 
+    /* Edit value (in place, preserving attributes) */
+    const editIconBtn = document.createElement("button");
+    editIconBtn.className = "row-icon";
+    editIconBtn.type = "button";
+    editIconBtn.title = `Edit ${desc.name} value`;
+    editIconBtn.setAttribute("aria-label", `Edit ${desc.name} value`);
+    editIconBtn.innerHTML = EDIT_ICON_SVG;
+    editIconBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const input = document.createElement("input");
+      input.className = "cookie-edit-input";
+      input.type = "text";
+      input.value = desc.value || "";
+      input.setAttribute("aria-label", `New value for ${desc.name}`);
+      nameWrap.replaceWith(input);
+      input.focus();
+      input.select();
+
+      let done = false;
+      const revert = () => {
+        if (done) return;
+        done = true;
+        input.replaceWith(nameWrap);
+      };
+
+      async function saveEdit() {
+        if (done) return;
+        done = true;
+        const result = await setCookie(
+          buildEditDetails(desc, input.value),
+        );
+        input.replaceWith(nameWrap);
+        if (result) {
+          desc.value = input.value;
+          showStatus(`Updated ${desc.name}`, "success");
+        } else {
+          showStatus(`Failed to update ${desc.name}.`, "error");
+        }
+      }
+
+      input.addEventListener("keydown", (e2) => {
+        if (e2.key === "Enter") saveEdit();
+        if (e2.key === "Escape") revert();
+      });
+      input.addEventListener("blur", revert);
+    });
+
+    /* Delete — two-step confirm */
     const deleteIconBtn = document.createElement("button");
-    deleteIconBtn.className = "delete-icon";
+    deleteIconBtn.className = "row-icon delete";
     deleteIconBtn.type = "button";
-    deleteIconBtn.title = `Delete ${name}`;
-    deleteIconBtn.setAttribute("aria-label", `Delete ${name}`);
+    deleteIconBtn.title = `Delete ${desc.name}`;
+    deleteIconBtn.setAttribute("aria-label", `Delete ${desc.name}`);
     deleteIconBtn.innerHTML = TRASH_ICON_SVG;
     deleteIconBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      getCurrentTab().then((tab) => {
-        if (!tab || !tab.url) return;
-        const origin = getOriginFromUrl(tab.url);
-        removeCookie({ url: origin, name }).then((result) => {
+      armConfirm(deleteIconBtn, () => {
+        const details = { url: cookieUrl(desc), name: desc.name };
+        if (desc.storeId) details.storeId = desc.storeId;
+        removeCookie(details).then((result) => {
           if (result) {
-            showStatus(`Deleted ${name}`, "success");
+            showStatus(`Deleted ${desc.name}`, "success");
             refreshCookieList();
           } else {
-            showStatus(`Failed to delete ${name}.`, "error");
+            showStatus(`Failed to delete ${desc.name}.`, "error");
           }
         });
       });
     });
 
+    /* Select toggle */
     const switchLabel = document.createElement("label");
     switchLabel.className = "switch";
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = isChecked;
+    input.setAttribute("aria-label", `Select ${desc.name}`);
     input.addEventListener("change", () => {
       loadSelectedCookies().then((current) => {
-        const updated = input.checked
-          ? [...new Set([...current, name])]
-          : current.filter((n) => n !== name);
+        /* Remove both the identity and any legacy bare-name entry
+           for this cookie, then add the identity if checked. */
+        const updated = current.filter(
+          (e2) => e2 !== id && e2 !== desc.name,
+        );
+        if (input.checked) updated.push(id);
         saveSelectedCookies(updated);
         updateSelectAllLabel();
       });
@@ -722,14 +1044,16 @@ function renderCookieList(cookies, selected) {
     switchLabel.appendChild(slider);
 
     actionsWrap.appendChild(copyIconBtn);
+    actionsWrap.appendChild(editIconBtn);
     actionsWrap.appendChild(deleteIconBtn);
     actionsWrap.appendChild(switchLabel);
 
-    row.appendChild(label);
+    row.appendChild(nameWrap);
     row.appendChild(actionsWrap);
     fragment.appendChild(row);
   });
   cookieList.appendChild(fragment);
+  updateSelectAllLabel();
 }
 
 async function refreshCookieList() {
@@ -756,25 +1080,27 @@ function renderStorageList(container, type, items, selected) {
     return;
   }
 
-  const allSelected = entries.every(([key]) => selected.includes(key));
+  const checkboxes = [];
   const selectAllBar = document.createElement("div");
   selectAllBar.className = "select-all-bar";
   const selectAllBtn = document.createElement("button");
   selectAllBtn.className = "btn btn-small btn-secondary select-all-btn";
-  selectAllBtn.textContent = allSelected ? "Deselect All" : "Select All";
-  const checkboxes = [];
+  selectAllBtn.type = "button";
 
   function updateSelectAllLabel() {
     const allChecked =
       checkboxes.length > 0 && checkboxes.every((cb) => cb.checked);
-    selectAllBtn.textContent = allChecked ? "Deselect All" : "Select All";
+    selectAllBtn.textContent = allChecked ? "Deselect all" : "Select all";
   }
 
   selectAllBtn.addEventListener("click", () => {
     const allChecked = checkboxes.every((cb) => cb.checked);
     const newState = !allChecked;
     checkboxes.forEach((cb) => (cb.checked = newState));
-    saveSelectedStorage(type, newState ? entries.map(([key]) => key) : []);
+    saveSelectedStorage(
+      type,
+      newState ? entries.map(([key]) => key) : [],
+    );
     updateSelectAllLabel();
   });
   selectAllBar.appendChild(selectAllBtn);
@@ -786,16 +1112,21 @@ function renderStorageList(container, type, items, selected) {
     const row = document.createElement("div");
     row.className = "cookie-toggle";
 
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "cookie-name-wrap";
     const label = document.createElement("span");
+    label.className = "cookie-name";
     label.textContent = key;
+    nameWrap.appendChild(label);
 
     const actionsWrap = document.createElement("div");
     actionsWrap.className = "cookie-actions";
 
     const copyIconBtn = document.createElement("button");
-    copyIconBtn.className = "copy-icon";
+    copyIconBtn.className = "row-icon";
     copyIconBtn.type = "button";
     copyIconBtn.title = `Copy ${key} value`;
+    copyIconBtn.setAttribute("aria-label", `Copy ${key} value`);
     copyIconBtn.innerHTML = COPY_ICON_SVG;
     copyIconBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -813,30 +1144,38 @@ function renderStorageList(container, type, items, selected) {
     });
 
     const deleteIconBtn = document.createElement("button");
-    deleteIconBtn.className = "delete-icon";
+    deleteIconBtn.className = "row-icon delete";
     deleteIconBtn.type = "button";
     deleteIconBtn.title = `Delete ${key}`;
+    deleteIconBtn.setAttribute("aria-label", `Delete ${key}`);
     deleteIconBtn.innerHTML = TRASH_ICON_SVG;
     deleteIconBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const storageName = type === "LS" ? "localStorage" : "sessionStorage";
-      getCurrentTab().then((tab) => {
-        if (!tab || !tab.id) return;
-        executeScript(
-          tab.id,
-          (storageType, itemKey) => {
-            if (storageType === "LS") localStorage.removeItem(itemKey);
-            else sessionStorage.removeItem(itemKey);
-          },
-          [type, key],
-        ).then(() => {
-          loadSelectedStorage(type).then((current) => {
-            saveSelectedStorage(
-              type,
-              current.filter((n) => n !== key),
-            );
-            showStatus(`Deleted ${key} from ${storageName}`, "success");
-            refreshStorageLists();
+      armConfirm(deleteIconBtn, () => {
+        const storageName = type === "LS" ? "localStorage" : "sessionStorage";
+        getCurrentTab().then((tab) => {
+          if (!tab || !tab.id) return;
+          executeScript(
+            tab.id,
+            (storageType, itemKey) => {
+              if (storageType === "LS") localStorage.removeItem(itemKey);
+              else sessionStorage.removeItem(itemKey);
+            },
+            [type, key],
+          ).then((result) => {
+            if (result && result._error) {
+              showStatus(friendlyScriptError(result._error), "error");
+              return;
+            }
+            invalidateStorageCache();
+            loadSelectedStorage(type).then((current) => {
+              saveSelectedStorage(
+                type,
+                current.filter((n) => n !== key),
+              );
+              showStatus(`Deleted ${key} from ${storageName}`, "success");
+              refreshStorageLists();
+            });
           });
         });
       });
@@ -847,6 +1186,7 @@ function renderStorageList(container, type, items, selected) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = isChecked;
+    input.setAttribute("aria-label", `Select ${key}`);
     input.addEventListener("change", () => {
       loadSelectedStorage(type).then((current) => {
         const updated = input.checked
@@ -865,11 +1205,21 @@ function renderStorageList(container, type, items, selected) {
     actionsWrap.appendChild(copyIconBtn);
     actionsWrap.appendChild(deleteIconBtn);
     actionsWrap.appendChild(switchLabel);
-    row.appendChild(label);
+    row.appendChild(nameWrap);
     row.appendChild(actionsWrap);
     fragment.appendChild(row);
   });
   container.appendChild(fragment);
+  updateSelectAllLabel();
+}
+
+function renderSkeleton(container) {
+  container.innerHTML = "";
+  for (let i = 0; i < 3; i++) {
+    const sk = document.createElement("div");
+    sk.className = "skeleton-row";
+    container.appendChild(sk);
+  }
 }
 
 async function refreshStorageLists() {
@@ -882,29 +1232,28 @@ async function refreshStorageLists() {
     return;
   }
 
-  lsList.innerHTML =
-    '<div class="settings-empty">Loading localStorage...</div>';
-  ssList.innerHTML =
-    '<div class="settings-empty">Loading sessionStorage...</div>';
+  renderSkeleton(lsList);
+  renderSkeleton(ssList);
 
   if (!chrome.scripting) {
     lsList.innerHTML =
-      '<div class="settings-empty">scripting API not available. Remove & re-add extension.</div>';
+      '<div class="settings-empty">Storage inspection isn’t supported in this browser.</div>';
     ssList.innerHTML =
-      '<div class="settings-empty">scripting API not available. Remove & re-add extension.</div>';
+      '<div class="settings-empty">Storage inspection isn’t supported in this browser.</div>';
     return;
   }
 
   const storage = await captureStorage(tab);
   if (storage._error) {
+    const friendly = friendlyScriptError(storage._error);
     const lsEmpty = document.createElement("div");
     lsEmpty.className = "settings-empty";
-    lsEmpty.textContent = `Cannot read localStorage: ${storage._error}`;
+    lsEmpty.textContent = friendly;
     lsList.innerHTML = "";
     lsList.appendChild(lsEmpty);
     const ssEmpty = document.createElement("div");
     ssEmpty.className = "settings-empty";
-    ssEmpty.textContent = `Cannot read sessionStorage: ${storage._error}`;
+    ssEmpty.textContent = friendly;
     ssList.innerHTML = "";
     ssList.appendChild(ssEmpty);
     return;
@@ -913,15 +1262,6 @@ async function refreshStorageLists() {
   const lsData = storage.localStorage || {};
   const ssData = storage.sessionStorage || {};
 
-  if (Object.keys(lsData).length === 0 && Object.keys(ssData).length === 0) {
-    lsList.innerHTML =
-      '<div class="settings-empty">No localStorage items on this site.</div>';
-    ssList.innerHTML =
-      '<div class="settings-empty">No sessionStorage items on this site.</div>';
-    return;
-  }
-
-  /* Batch the two selection reads into a single chrome.storage.local.get. */
   const domain = getDomainFromUrl(tab.url);
   const lsKey = `selectedLS_${domain}`;
   const ssKey = `selectedSS_${domain}`;
@@ -936,39 +1276,58 @@ async function refreshStorageLists() {
    CACHE SIZE
    ============================================================ */
 async function updateCacheSize() {
-  if (chrome.storage.local.getBytesInUse) {
-    const bytes = await new Promise((r) =>
-      chrome.storage.local.getBytesInUse(r),
-    );
+  try {
+    const bytes = await chrome.storage.local.getBytesInUse();
     cacheSizeEl.textContent = formatBytes(bytes);
-  } else {
+  } catch {
     const items = await getStorage(null);
-    const bytes = new Blob([JSON.stringify(items)]).size;
-    cacheSizeEl.textContent = formatBytes(bytes);
+    cacheSizeEl.textContent = formatBytes(
+      new Blob([JSON.stringify(items)]).size,
+    );
   }
 }
 
 /* ============================================================
    SETTINGS PANEL
    ============================================================ */
-async function toggleSettingsPanel() {
-  const isOpen = settingsPanel.classList.toggle("show");
-  if (isOpen) {
+async function toggleSettingsPanel(force) {
+  const willOpen =
+    typeof force === "boolean"
+      ? force
+      : !settingsPanel.classList.contains("show");
+  settingsPanel.classList.toggle("show", willOpen);
+  document.body.classList.toggle("settings-open", willOpen);
+  settingsBtn.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) {
+    const domain = await getCurrentDomain();
+    settingsDomain.textContent = domain ? `for ${domain}` : "";
     refreshCookieList();
     refreshStorageLists();
     updateCacheSize();
     const result = await getStorage(["autoRefresh"]);
     autoRefreshToggle.checked = result.autoRefresh === true;
+  } else {
+    updateSelectionSummary();
   }
 }
 
-settingsBtn.addEventListener("click", toggleSettingsPanel);
+settingsBtn.addEventListener("click", () => toggleSettingsPanel());
+openSettingsBtn.addEventListener("click", () => toggleSettingsPanel(true));
 
 autoRefreshToggle.addEventListener("change", () => {
-  setStorage({ autoRefresh: autoRefreshToggle.checked });
+  setStorage({ autoRefresh: autoRefreshToggle.checked }).catch((err) =>
+    showStatus(err.message, "error"),
+  );
 });
 
 clearCacheBtn.addEventListener("click", async () => {
+  const ok = await confirmDialog({
+    title: "Reset TokenHop?",
+    message:
+      "This deletes all saved selections, the stored snapshot and every profile on this extension. This cannot be undone.",
+    confirmLabel: "Reset extension",
+  });
+  if (!ok) return;
   await clearStorage();
   showStatus("Extension reset — all data cleared.", "success");
   hideTokenBox();
@@ -977,89 +1336,141 @@ clearCacheBtn.addEventListener("click", async () => {
   refreshCookieList();
   refreshStorageLists();
   renderProfiles();
+  updateSelectionSummary();
 });
 
 /* ============================================================
    COOKIES TAB — Copy / Paste / View
    ============================================================ */
-copyBtn.addEventListener("click", async () => {
-  hideTokenBox();
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
-
-  const result = await gatherSelectedData(tab);
-  if (result.error) {
-    showStatus(result.error, "error");
-    return;
-  }
-
-  const { data, counts } = result;
-  const clipText = buildClipboardText(data.cookies);
-  await setStorage({ storedCookies: data.cookies, storedData: data });
-  showStatus(
-    `Copied: ${summarizeCounts(counts.ck, counts.lk, counts.sk)}`,
-    "success",
+function buildClipboardText(data) {
+  /* Full readable export of everything captured — clipboard contents
+     always match what the status message claims. */
+  const lines = [];
+  normalizeCookies(data.cookies).forEach((c) =>
+    lines.push(`${c.name}=${c.value}`),
   );
-  copyToClipboard(clipText).catch(() => {});
-});
+  Object.entries(data.localStorage || {}).forEach(([k, v]) =>
+    lines.push(`localStorage:${k}=${v}`),
+  );
+  Object.entries(data.sessionStorage || {}).forEach(([k, v]) =>
+    lines.push(`sessionStorage:${k}=${v}`),
+  );
+  return lines.join("\n");
+}
 
-pasteBtn.addEventListener("click", async () => {
-  hideTokenBox();
-  const result = await getStorage(["storedData", "storedCookies"]);
-  const storedData = result.storedData || {
-    cookies: result.storedCookies || {},
-  };
-  const storedCookies = storedData.cookies || {};
-  const storedLS = storedData.localStorage || {};
-  const storedSS = storedData.sessionStorage || {};
+/* Legacy map kept alongside storedData for backward compatibility
+   with anything reading `storedCookies`. */
+function cookieMap(descs) {
+  const map = {};
+  normalizeCookies(descs).forEach((c) => {
+    map[c.name] = c.value;
+  });
+  return map;
+}
 
-  if (
-    Object.keys(storedCookies).length === 0 &&
-    Object.keys(storedLS).length === 0 &&
-    Object.keys(storedSS).length === 0
-  ) {
-    showStatus("No stored data found. Copy from a site first.", "error");
-    return;
-  }
+copyBtn.addEventListener("click", () =>
+  withBusy(copyBtn, async () => {
+    hideTokenBox();
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
 
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
+    const result = await gatherSelectedData(tab);
+    if (result.error) {
+      showStatus(result.error, "error");
+      return;
+    }
 
-  const outcome = await applyDataToSite(tab, storedData);
-  const parts = [];
-  if (Object.keys(storedCookies).length > 0)
-    parts.push(
-      `${outcome.cookieDone} cookie${outcome.cookieDone !== 1 ? "s" : ""}`,
-    );
-  if (outcome.counts.lsCount > 0)
-    parts.push(`${outcome.counts.lsCount} localStorage`);
-  if (outcome.counts.ssCount > 0)
-    parts.push(`${outcome.counts.ssCount} sessionStorage`);
+    const { data, counts, storageError } = result;
+    try {
+      await setStorage({
+        storedData: data,
+        storedCookies: cookieMap(data.cookies),
+      });
+    } catch (err) {
+      showStatus(`Could not save snapshot: ${err.message}`, "error");
+      return;
+    }
 
-  if (outcome.counts._error) {
-    showStatus(
-      `Pasted ${parts.join(", ")}. Storage inject failed: ${outcome.counts._error}`,
-      "error",
-    );
-  } else if (outcome.cookieFailed > 0) {
-    showStatus(
-      `Pasted ${parts.join(", ")}. Failed: ${outcome.failedNames.join(", ")}`,
-      "error",
-    );
-  } else {
-    showStatus(`Pasted to ${outcome.domain}: ${parts.join(", ")}`, "success");
-  }
-  maybeAutoReload(tab);
-});
+    const clipText = buildClipboardText(data);
+    const clipOk = clipText
+      ? await copyToClipboard(clipText).then(
+          () => true,
+          () => false,
+        )
+      : false;
+
+    const summary = summarizeCounts(counts.ck, counts.lk, counts.sk);
+    let msg = clipOk
+      ? `Copied to clipboard + snapshot saved: ${summary}`
+      : `Snapshot saved (clipboard copy failed): ${summary}`;
+    if (storageError) msg += `\n${storageError}`;
+    showStatus(msg, clipOk && !storageError ? "success" : "warning");
+  }),
+);
+
+pasteBtn.addEventListener("click", () =>
+  withBusy(pasteBtn, async () => {
+    hideTokenBox();
+    const result = await getStorage(["storedData", "storedCookies"]);
+    const storedData = result.storedData || {
+      cookies: result.storedCookies || {},
+    };
+    const storedCookies = normalizeCookies(storedData.cookies);
+    const storedLS = storedData.localStorage || {};
+    const storedSS = storedData.sessionStorage || {};
+
+    if (
+      storedCookies.length === 0 &&
+      Object.keys(storedLS).length === 0 &&
+      Object.keys(storedSS).length === 0
+    ) {
+      showStatus("No stored data found. Copy from a site first.", "error");
+      return;
+    }
+
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+
+    const outcome = await applyDataToSite(tab, {
+      cookies: storedCookies,
+      localStorage: storedLS,
+      sessionStorage: storedSS,
+    });
+    const parts = [];
+    if (storedCookies.length > 0)
+      parts.push(
+        `${outcome.cookieDone} cookie${outcome.cookieDone !== 1 ? "s" : ""}`,
+      );
+    if (outcome.counts.lsCount > 0)
+      parts.push(`${outcome.counts.lsCount} localStorage`);
+    if (outcome.counts.ssCount > 0)
+      parts.push(`${outcome.counts.ssCount} sessionStorage`);
+
+    if (outcome.counts._error) {
+      showStatus(
+        `Pasted ${parts.join(", ")}. ${friendlyScriptError(outcome.counts._error)}`,
+        "warning",
+      );
+    } else if (outcome.cookieFailed > 0) {
+      showStatus(
+        `Pasted ${parts.join(", ")}. Failed: ${outcome.failedNames.join(", ")}`,
+        "warning",
+      );
+    } else {
+      showStatus(`Pasted to ${outcome.domain}: ${parts.join(", ")}`, "success");
+    }
+    maybeAutoReload(tab);
+  }),
+);
 
 /* ---------- View Stored Data ---------- */
-function buildStorageCards(data) {
+function buildStorageCards(data, meta) {
   const entries = Object.entries(data || {});
   const container = document.createElement("div");
   container.className = "token-value";
@@ -1079,10 +1490,16 @@ function buildStorageCards(data) {
     const nameEl = document.createElement("div");
     nameEl.className = "stored-card-name";
     nameEl.textContent = name;
+    card.appendChild(nameEl);
+    if (meta && meta[name]) {
+      const metaEl = document.createElement("div");
+      metaEl.className = "stored-card-meta";
+      metaEl.textContent = meta[name];
+      card.appendChild(metaEl);
+    }
     const valueEl = document.createElement("div");
     valueEl.className = "stored-card-value";
     valueEl.textContent = value;
-    card.appendChild(nameEl);
     card.appendChild(valueEl);
     fragment.appendChild(card);
   });
@@ -1092,56 +1509,101 @@ function buildStorageCards(data) {
 
 viewBtn.addEventListener("click", async () => {
   if (tokenBox.classList.contains("show")) {
-    tokenBox.classList.remove("show");
-    tokenValue.innerHTML = "";
+    hideTokenBox();
     return;
   }
-  statusEl.className = "status";
-  statusEl.textContent = "";
+  hideStatus();
 
   const result = await getStorage(["storedData", "storedCookies"]);
   const storedData = result.storedData || {
     cookies: result.storedCookies || {},
   };
-  const ck = Object.keys(storedData.cookies || {}).length;
-  const lk = Object.keys(storedData.localStorage || {}).length;
-  const sk = Object.keys(storedData.sessionStorage || {}).length;
+  const cookieDescs = normalizeCookies(storedData.cookies);
+  const lsData = storedData.localStorage || {};
+  const ssData = storedData.sessionStorage || {};
+  const ck = cookieDescs.length;
+  const lk = Object.keys(lsData).length;
+  const sk = Object.keys(ssData).length;
 
   if (ck === 0 && lk === 0 && sk === 0) {
-    tokenBox.classList.remove("show");
     showStatus("No stored data found. Copy from a site first.", "info");
     return;
   }
 
+  /* Cookies render as a name->value map for the card builder, with
+     a domain/path meta line preserved per card. */
+  const cookieMapForView = {};
+  const cookieMeta = {};
+  cookieDescs.forEach((c, i) => {
+    const key = cookieDescs.some(
+      (o, j) => j !== i && o.name === c.name,
+    )
+      ? `${c.name}  [${c.domain || ""}${c.path || ""}]`
+      : c.name;
+    cookieMapForView[key] = c.value;
+    if (c.domain || c.path) {
+      cookieMeta[key] = `${c.domain || ""} · ${c.path || "/"}`;
+    }
+  });
+
   tokenValue.innerHTML = "";
   const subBar = document.createElement("div");
   subBar.className = "subtab-bar";
+  subBar.setAttribute("role", "tablist");
+  subBar.setAttribute("aria-label", "Stored data type");
 
-  const tabs = [
-    { label: `Cookies (${ck})`, data: storedData.cookies },
-    { label: `Local (${lk})`, data: storedData.localStorage },
-    { label: `Session (${sk})`, data: storedData.sessionStorage },
+  const tabDefs = [
+    { name: "cookies", label: `Cookies (${ck})`, content: buildStorageCards(cookieMapForView, cookieMeta) },
+    { name: "local", label: `Local (${lk})`, content: buildStorageCards(lsData) },
+    { name: "session", label: `Session (${sk})`, content: buildStorageCards(ssData) },
   ];
 
-  const panels = tabs.map((t, i) => {
+  const tabEls = [];
+  const panels = tabDefs.map((t, i) => {
     const panel = document.createElement("div");
     panel.className = "subtab-panel" + (i === 0 ? " active" : "");
-    panel.appendChild(buildStorageCards(t.data));
+    panel.id = `viewpanel-${t.name}`;
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", `viewtab-${t.name}`);
+    panel.appendChild(t.content);
     return panel;
   });
 
-  tabs.forEach((t, i) => {
-    const tabEl = document.createElement("div");
+  function activateViewTab(tabEl) {
+    tabEls.forEach((t) => {
+      const on = t === tabEl;
+      t.classList.toggle("active", on);
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+    });
+    const idx = tabEls.indexOf(tabEl);
+    panels.forEach((p, i) => p.classList.toggle("active", i === idx));
+  }
+
+  tabDefs.forEach((t, i) => {
+    const tabEl = document.createElement("button");
+    tabEl.type = "button";
+    tabEl.id = `viewtab-${t.name}`;
     tabEl.className = "subtab" + (i === 0 ? " active" : "");
     tabEl.textContent = t.label;
-    tabEl.addEventListener("click", () => {
-      subBar
-        .querySelectorAll(".subtab")
-        .forEach((s) => s.classList.remove("active"));
-      panels.forEach((p) => p.classList.remove("active"));
-      tabEl.classList.add("active");
-      panels[i].classList.add("active");
+    tabEl.setAttribute("role", "tab");
+    tabEl.setAttribute("aria-selected", String(i === 0));
+    tabEl.setAttribute("aria-controls", `viewpanel-${t.name}`);
+    tabEl.tabIndex = i === 0 ? 0 : -1;
+    tabEl.addEventListener("click", () => activateViewTab(tabEl));
+    tabEl.addEventListener("keydown", (e) => {
+      const idx = tabEls.indexOf(tabEl);
+      let target = null;
+      if (e.key === "ArrowRight") target = tabEls[(idx + 1) % tabEls.length];
+      else if (e.key === "ArrowLeft")
+        target = tabEls[(idx - 1 + tabEls.length) % tabEls.length];
+      if (target) {
+        e.preventDefault();
+        target.focus();
+        activateViewTab(target);
+      }
     });
+    tabEls.push(tabEl);
     subBar.appendChild(tabEl);
   });
 
@@ -1243,7 +1705,7 @@ async function encodeShareable(data) {
 async function decodeShareable(text) {
   const trimmed = text.trim();
   if (!trimmed.startsWith("TH1G:") && !trimmed.startsWith("TH1:")) {
-    throw new Error("Invalid format -- must start with TH1: or TH1G:");
+    throw new Error("Invalid format — must start with TH1: or TH1G:");
   }
 
   let bytes;
@@ -1274,38 +1736,42 @@ async function decodeShareable(text) {
 /* ============================================================
    COPY SHAREABLE + FEED DATA
    ============================================================ */
-copyShareableBtn.addEventListener("click", async () => {
-  hideTokenBox();
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
+copyShareableBtn.addEventListener("click", () =>
+  withBusy(copyShareableBtn, async () => {
+    hideTokenBox();
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
 
-  const result = await gatherSelectedData(tab);
-  if (result.error) {
-    showStatus(result.error, "error");
-    return;
-  }
+    const result = await gatherSelectedData(tab);
+    if (result.error) {
+      showStatus(result.error, "error");
+      return;
+    }
 
-  const { data, counts } = result;
-  const shareable = await encodeShareable(data);
+    const { data, counts, storageError } = result;
+    const shareable = await encodeShareable(data);
 
-  try {
-    await copyToClipboard(shareable.text);
+    const clipOk = await copyToClipboard(shareable.text).then(
+      () => true,
+      () => false,
+    );
+    if (!clipOk) {
+      showStatus("Failed to copy shareable string.", "error");
+      return;
+    }
     const sizeStr =
       shareable.size > 1000
         ? `${(shareable.size / 1000).toFixed(1)}K chars`
         : `${shareable.size} chars`;
     const prefix = shareable.text.startsWith("TH1G:") ? " (gzipped)" : "";
-    showStatus(
-      `Shareable copied (${summarizeCounts(counts.ck, counts.lk, counts.sk)}) -- ${sizeStr}${prefix}`,
-      "success",
-    );
-  } catch {
-    showStatus("Failed to copy shareable string.", "error");
-  }
-});
+    let msg = `Shareable copied (${summarizeCounts(counts.ck, counts.lk, counts.sk)}) — ${sizeStr}${prefix}`;
+    if (storageError) msg += `\n${storageError}`;
+    showStatus(msg, storageError ? "warning" : "success");
+  }),
+);
 
 feedDataBtn.addEventListener("click", () => {
   hideTokenBox();
@@ -1319,237 +1785,412 @@ feedCancelBtn.addEventListener("click", () => {
   feedInput.value = "";
 });
 
-feedApplyBtn.addEventListener("click", async () => {
-  const text = feedInput.value.trim();
-  if (!text) {
-    showStatus("Paste shared data first.", "error");
-    return;
-  }
+feedApplyBtn.addEventListener("click", () =>
+  withBusy(feedApplyBtn, async () => {
+    const text = feedInput.value.trim();
+    if (!text) {
+      showStatus("Paste shared data first.", "error");
+      return;
+    }
 
-  let data;
-  try {
-    data = await decodeShareable(text);
-  } catch (err) {
-    showStatus(err.message, "error");
-    return;
-  }
+    let data;
+    try {
+      data = await decodeShareable(text);
+    } catch (err) {
+      showStatus(err.message, "error");
+      return;
+    }
 
-  const ck = Object.keys(data.cookies).length;
-  const lk = Object.keys(data.localStorage).length;
-  const sk = Object.keys(data.sessionStorage).length;
+    const storedCookies = normalizeCookies(data.cookies);
+    const ck = storedCookies.length;
+    const lk = Object.keys(data.localStorage).length;
+    const sk = Object.keys(data.sessionStorage).length;
 
-  if (ck === 0 && lk === 0 && sk === 0) {
-    showStatus("Shared data is empty.", "error");
-    return;
-  }
+    if (ck === 0 && lk === 0 && sk === 0) {
+      showStatus("Shared data is empty.", "error");
+      return;
+    }
 
-  showStatus(`Decoded: ${summarizeCounts(ck, lk, sk)}. Applying...`, "info");
+    showStatus(`Decoded: ${summarizeCounts(ck, lk, sk)}. Applying…`, "info");
 
-  await setStorage({ storedData: data, storedCookies: data.cookies });
-  feedSection.classList.remove("show");
-  feedInput.value = "";
+    try {
+      await setStorage({ storedData: data, storedCookies: cookieMap(storedCookies) });
+    } catch (err) {
+      showStatus(`Could not save snapshot: ${err.message}`, "error");
+      return;
+    }
+    feedSection.classList.remove("show");
+    feedInput.value = "";
 
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
 
-  const outcome = await applyDataToSite(tab, data);
-  const parts = [];
-  if (ck > 0)
-    parts.push(
-      `${outcome.cookieDone} cookie${outcome.cookieDone !== 1 ? "s" : ""}`,
-    );
-  if (outcome.counts.lsCount > 0)
-    parts.push(`${outcome.counts.lsCount} localStorage`);
-  if (outcome.counts.ssCount > 0)
-    parts.push(`${outcome.counts.ssCount} sessionStorage`);
+    const outcome = await applyDataToSite(tab, {
+      cookies: storedCookies,
+      localStorage: data.localStorage,
+      sessionStorage: data.sessionStorage,
+    });
+    const parts = [];
+    if (ck > 0)
+      parts.push(
+        `${outcome.cookieDone} cookie${outcome.cookieDone !== 1 ? "s" : ""}`,
+      );
+    if (outcome.counts.lsCount > 0)
+      parts.push(`${outcome.counts.lsCount} localStorage`);
+    if (outcome.counts.ssCount > 0)
+      parts.push(`${outcome.counts.ssCount} sessionStorage`);
 
-  if (outcome.counts._error) {
-    showStatus(
-      `Cookies fed, but storage inject failed: ${outcome.counts._error}`,
-      "error",
-    );
-  } else if (outcome.cookieFailed > 0) {
-    showStatus(
-      `Fed ${parts.join(", ")}. Failed: ${outcome.failedNames.join(", ")}`,
-      "error",
-    );
-  } else {
-    showStatus(`Fed ${parts.join(", ")} to ${outcome.domain}`, "success");
-  }
-  maybeAutoReload(tab);
-});
-
-/* ============================================================
-   DEV TOOLS TAB — Clear / Nuke
-   ============================================================ */
-clearCookiesBtn.addEventListener("click", async () => {
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
-  const cookies = await getCookiesForUrl(tab.url);
-  if (cookies.length === 0) {
-    showStatus("No cookies to clear.", "info");
-    return;
-  }
-  await Promise.all(
-    cookies.map((c) => removeCookie({ url: tab.url, name: c.name })),
-  );
-  showStatus(`Cleared ${cookies.length} cookies`, "success");
-});
-
-clearLocalBtn.addEventListener("click", async () => {
-  const tab = await getCurrentTab();
-  if (!tab || !tab.id) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
-  const result = await executeScript(tab.id, () => localStorage.clear());
-  if (result._error) showStatus("Failed to clear localStorage.", "error");
-  else showStatus("Cleared localStorage", "success");
-});
-
-clearSessionBtn.addEventListener("click", async () => {
-  const tab = await getCurrentTab();
-  if (!tab || !tab.id) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
-  const result = await executeScript(tab.id, () => sessionStorage.clear());
-  if (result._error) showStatus("Failed to clear sessionStorage.", "error");
-  else showStatus("Cleared sessionStorage", "success");
-});
-
-nukeBtn.addEventListener("click", async () => {
-  const tab = await getCurrentTab();
-  if (!tab || !tab.url) {
-    showStatus("Could not detect the active tab.", "error");
-    return;
-  }
-
-  const cookies = await getCookiesForUrl(tab.url);
-  await Promise.all(
-    cookies.map((c) => removeCookie({ url: tab.url, name: c.name })),
-  );
-
-  const result = await executeScript(tab.id, () => {
-    localStorage.clear();
-    sessionStorage.clear();
-  });
-
-  if (result._error) {
-    showStatus("Cookies cleared, but storage clear failed.", "error");
-  } else {
-    showStatus("Nuked all site data!", "success");
-  }
-});
+    if (outcome.counts._error) {
+      showStatus(
+        `Cookies fed, but ${friendlyScriptError(outcome.counts._error)}`,
+        "warning",
+      );
+    } else if (outcome.cookieFailed > 0) {
+      showStatus(
+        `Fed ${parts.join(", ")}. Failed: ${outcome.failedNames.join(", ")}`,
+        "warning",
+      );
+    } else {
+      showStatus(`Fed ${parts.join(", ")} to ${outcome.domain}`, "success");
+    }
+    maybeAutoReload(tab);
+  }),
+);
 
 /* ============================================================
-   PROFILES TAB — Save / Load / Delete
+   DEV TOOLS TAB — Clear / Nuke (all confirmed)
    ============================================================ */
+clearCookiesBtn.addEventListener("click", () =>
+  withBusy(clearCookiesBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const cookies = await getCookiesForUrl(tab.url);
+    if (cookies.length === 0) {
+      showStatus("No cookies to clear.", "info");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Clear cookies?",
+      message: `This permanently deletes all ${cookies.length} cookie${cookies.length > 1 ? "s" : ""} for ${host}, including login sessions.`,
+      confirmLabel: "Clear cookies",
+    });
+    if (!ok) return;
+    await Promise.all(
+      cookies.map((c) => {
+        const details = { url: cookieUrl(descFromCookie(c)), name: c.name };
+        if (c.storeId) details.storeId = c.storeId;
+        return removeCookie(details);
+      }),
+    );
+    showStatus(`Cleared ${cookies.length} cookies`, "success");
+    refreshCookieList();
+  }),
+);
+
+clearLocalBtn.addEventListener("click", () =>
+  withBusy(clearLocalBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.id) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Clear localStorage?",
+      message: `This permanently deletes all localStorage items for ${host}.`,
+      confirmLabel: "Clear local",
+    });
+    if (!ok) return;
+    const result = await executeScript(tab.id, () => localStorage.clear());
+    invalidateStorageCache();
+    if (result._error) showStatus(friendlyScriptError(result._error), "error");
+    else {
+      showStatus("Cleared localStorage", "success");
+      refreshStorageLists();
+    }
+  }),
+);
+
+clearSessionBtn.addEventListener("click", () =>
+  withBusy(clearSessionBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.id) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Clear sessionStorage?",
+      message: `This permanently deletes all sessionStorage items for ${host}.`,
+      confirmLabel: "Clear session",
+    });
+    if (!ok) return;
+    const result = await executeScript(tab.id, () => sessionStorage.clear());
+    invalidateStorageCache();
+    if (result._error) showStatus(friendlyScriptError(result._error), "error");
+    else {
+      showStatus("Cleared sessionStorage", "success");
+      refreshStorageLists();
+    }
+  }),
+);
+
+nukeBtn.addEventListener("click", () =>
+  withBusy(nukeBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Nuke all site data?",
+      message: `This permanently deletes every cookie, localStorage item and sessionStorage item for ${host}. You will be logged out. This cannot be undone.`,
+      confirmLabel: "Nuke everything",
+    });
+    if (!ok) return;
+
+    const cookies = await getCookiesForUrl(tab.url);
+    await Promise.all(
+      cookies.map((c) => {
+        const details = { url: cookieUrl(descFromCookie(c)), name: c.name };
+        if (c.storeId) details.storeId = c.storeId;
+        return removeCookie(details);
+      }),
+    );
+
+    const result = await executeScript(tab.id, () => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    invalidateStorageCache();
+
+    if (result._error) {
+      showStatus(
+        `Cookies cleared, but ${friendlyScriptError(result._error)}`,
+        "warning",
+      );
+    } else {
+      showStatus(`Nuked all site data for ${host}`, "success");
+    }
+    refreshCookieList();
+    refreshStorageLists();
+  }),
+);
+
+/* ============================================================
+   PROFILES TAB — Save / Preview / Load / Delete
+   ============================================================ */
+/* Legacy profiles are bare {name: value} cookie maps; new profiles are
+   {cookies: [...], localStorage: {...}, sessionStorage: {...}}. The
+   object check guards a cookie literally named "cookies" in old data. */
+function profileCookies(profile) {
+  if (profile.cookies !== undefined && typeof profile.cookies === "object") {
+    return normalizeCookies(profile.cookies);
+  }
+  return normalizeCookies(profile);
+}
+
+function profileCounts(profile) {
+  const cookies = profileCookies(profile);
+  const lk = Object.keys(profile.localStorage || {}).length;
+  const sk = Object.keys(profile.sessionStorage || {}).length;
+  return { ck: cookies.length, lk, sk };
+}
+
+function normalizeProfile(profile) {
+  return {
+    cookies: profileCookies(profile),
+    localStorage: profile.localStorage || {},
+    sessionStorage: profile.sessionStorage || {},
+  };
+}
+
 async function renderProfiles() {
   const result = await getStorage(["profiles"]);
   const profiles = result.profiles || {};
-  const names = Object.keys(profiles);
+  const names = Object.keys(profiles).sort();
 
   profileList.innerHTML = "";
   if (names.length === 0) {
     profileList.innerHTML =
-      '<div class="empty-state">No saved profiles. Copy data then save a profile.</div>';
+      '<div class="empty-state">No saved profiles. Copy data from a site, then save it here.</div>';
     return;
   }
 
   const fragment = document.createDocumentFragment();
   names.forEach((name) => {
+    const data = normalizeProfile(profiles[name]);
+    const { ck, lk, sk } = profileCounts(profiles[name]);
+
     const item = document.createElement("div");
     item.className = "profile-item";
+
+    const main = document.createElement("div");
+    main.className = "profile-item-main";
 
     const nameEl = document.createElement("div");
     nameEl.className = "profile-item-name";
     nameEl.textContent = name;
+    const countsEl = document.createElement("span");
+    countsEl.className = "profile-item-counts";
+    countsEl.textContent = summarizeCounts(ck, lk, sk);
+    nameEl.appendChild(countsEl);
 
     const actions = document.createElement("div");
     actions.className = "profile-item-actions";
 
-    const loadBtn = document.createElement("button");
-    loadBtn.className = "btn btn-paste btn-small";
-    loadBtn.textContent = "Load";
-    loadBtn.addEventListener("click", async () => {
-      const profile = profiles[name];
-      const data = {
-        cookies: profile.cookies || profile,
-        localStorage: profile.localStorage || {},
-        sessionStorage: profile.sessionStorage || {},
-      };
-      const tab = await getCurrentTab();
-      if (!tab || !tab.url) {
-        showStatus("Could not detect the active tab.", "error");
-        return;
+    /* Preview — expand to list cookie/storage keys before loading */
+    const preview = document.createElement("div");
+    preview.className = "profile-preview";
+
+    const previewBtn = document.createElement("button");
+    previewBtn.className = "btn btn-secondary btn-small";
+    previewBtn.type = "button";
+    previewBtn.textContent = "Preview";
+    previewBtn.setAttribute("aria-expanded", "false");
+    previewBtn.addEventListener("click", () => {
+      const open = preview.classList.toggle("show");
+      previewBtn.setAttribute("aria-expanded", String(open));
+      if (open && !preview.dataset.built) {
+        preview.dataset.built = "1";
+        const ul = document.createElement("ul");
+        data.cookies.forEach((c) => {
+          const li = document.createElement("li");
+          li.textContent = `cookie: ${c.name} (${c.domain || "?"})`;
+          ul.appendChild(li);
+        });
+        Object.keys(data.localStorage).forEach((k) => {
+          const li = document.createElement("li");
+          li.textContent = `local: ${k}`;
+          ul.appendChild(li);
+        });
+        Object.keys(data.sessionStorage).forEach((k) => {
+          const li = document.createElement("li");
+          li.textContent = `session: ${k}`;
+          ul.appendChild(li);
+        });
+        if (ul.children.length === 0) {
+          const li = document.createElement("li");
+          li.textContent = "Empty profile";
+          ul.appendChild(li);
+        }
+        preview.appendChild(ul);
       }
-      const outcome = await applyDataToSite(tab, data);
-      const parts = [];
-      if (Object.keys(data.cookies).length > 0)
-        parts.push(`${outcome.cookieDone} cookies`);
-      if (outcome.counts.lsCount > 0)
-        parts.push(`${outcome.counts.lsCount} localStorage`);
-      if (outcome.counts.ssCount > 0)
-        parts.push(`${outcome.counts.ssCount} sessionStorage`);
-      showStatus(
-        `Loaded profile "${name}" (${parts.join(", ")})`,
-        outcome.cookieFailed > 0 ? "error" : "success",
-      );
     });
 
+    const loadBtn = document.createElement("button");
+    loadBtn.className = "btn btn-primary btn-small";
+    loadBtn.type = "button";
+    loadBtn.textContent = "Load";
+    loadBtn.addEventListener("click", () =>
+      withBusy(loadBtn, async () => {
+        const tab = await getCurrentTab();
+        if (!tab || !tab.url) {
+          showStatus("Could not detect the active tab.", "error");
+          return;
+        }
+        const outcome = await applyDataToSite(tab, data);
+        const parts = [];
+        if (ck > 0) parts.push(`${outcome.cookieDone} cookies`);
+        if (outcome.counts.lsCount > 0)
+          parts.push(`${outcome.counts.lsCount} localStorage`);
+        if (outcome.counts.ssCount > 0)
+          parts.push(`${outcome.counts.ssCount} sessionStorage`);
+        const failed =
+          outcome.cookieFailed > 0 || outcome.counts._error;
+        let msg = `Loaded profile "${name}" (${parts.join(", ") || "nothing"})`;
+        if (outcome.counts._error)
+          msg += `\n${friendlyScriptError(outcome.counts._error)}`;
+        showStatus(msg, failed ? "warning" : "success");
+        maybeAutoReload(tab);
+      }),
+    );
+
     const delBtn = document.createElement("button");
-    delBtn.className = "btn btn-danger btn-small";
+    delBtn.className = "btn btn-danger-ghost btn-small";
+    delBtn.type = "button";
     delBtn.textContent = "Delete";
     delBtn.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: `Delete profile "${name}"?`,
+        message: `This permanently deletes the saved snapshot (${summarizeCounts(ck, lk, sk)}). This cannot be undone.`,
+        confirmLabel: "Delete profile",
+      });
+      if (!ok) return;
       delete profiles[name];
-      await setStorage({ profiles });
+      try {
+        await setStorage({ profiles });
+      } catch (err) {
+        showStatus(err.message, "error");
+        return;
+      }
       showStatus(`Deleted profile "${name}"`, "success");
       renderProfiles();
     });
 
+    actions.appendChild(previewBtn);
     actions.appendChild(loadBtn);
     actions.appendChild(delBtn);
-    item.appendChild(nameEl);
-    item.appendChild(actions);
+    main.appendChild(nameEl);
+    main.appendChild(actions);
+    item.appendChild(main);
+    item.appendChild(preview);
     fragment.appendChild(item);
   });
   profileList.appendChild(fragment);
 }
 
-saveProfileBtn.addEventListener("click", async () => {
-  const name = profileNameInput.value.trim();
-  if (!name) {
-    showStatus("Enter a profile name.", "error");
-    return;
-  }
-  const result = await getStorage(["storedData", "storedCookies", "profiles"]);
-  const storedData = result.storedData || {
-    cookies: result.storedCookies || {},
-  };
-  const ck = Object.keys(storedData.cookies || {}).length;
-  const lk = Object.keys(storedData.localStorage || {}).length;
-  const sk = Object.keys(storedData.sessionStorage || {}).length;
-  if (ck === 0 && lk === 0 && sk === 0) {
-    showStatus("No stored data. Copy from a site first.", "error");
-    return;
-  }
-  const profiles = result.profiles || {};
-  profiles[name] = storedData;
-  await setStorage({ profiles });
-  showStatus(
-    `Saved profile "${name}" (${summarizeCounts(ck, lk, sk)})`,
-    "success",
-  );
-  profileNameInput.value = "";
-  renderProfiles();
-});
+saveProfileBtn.addEventListener("click", () =>
+  withBusy(saveProfileBtn, async () => {
+    const name = profileNameInput.value.trim();
+    if (!name) {
+      showStatus("Enter a profile name.", "error");
+      return;
+    }
+    const result = await getStorage(["storedData", "storedCookies", "profiles"]);
+    const storedData = result.storedData || {
+      cookies: result.storedCookies || {},
+    };
+    const storedCookies = normalizeCookies(storedData.cookies);
+    const ck = storedCookies.length;
+    const lk = Object.keys(storedData.localStorage || {}).length;
+    const sk = Object.keys(storedData.sessionStorage || {}).length;
+    if (ck === 0 && lk === 0 && sk === 0) {
+      showStatus("No stored data. Copy from a site first.", "error");
+      return;
+    }
+    const profiles = result.profiles || {};
+    if (profiles[name] !== undefined) {
+      const ok = await confirmDialog({
+        title: `Overwrite "${name}"?`,
+        message: "A profile with this name already exists. Replace it with the latest copied snapshot?",
+        confirmLabel: "Overwrite",
+      });
+      if (!ok) return;
+    }
+    profiles[name] = storedData;
+    try {
+      await setStorage({ profiles });
+    } catch (err) {
+      showStatus(`Could not save profile: ${err.message}`, "error");
+      return;
+    }
+    showStatus(
+      `Saved profile "${name}" (${summarizeCounts(ck, lk, sk)})`,
+      "success",
+    );
+    profileNameInput.value = "";
+    renderProfiles();
+  }),
+);
 
 profileNameInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") saveProfileBtn.click();
@@ -1557,11 +2198,13 @@ profileNameInput.addEventListener("keydown", (e) => {
 
 /* ============================================================
    SESSION TAB — JWT Expiry Timer
+   Detects bare JWT values AND JWTs nested one level inside
+   JSON objects/arrays stored in local/sessionStorage.
    ============================================================ */
 function decodeJWTPayload(token) {
   try {
     const parts = token.split(".");
-    if (parts.length < 2) return null;
+    if (parts.length !== 3) return null;
     let payloadB64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     while (payloadB64.length % 4) payloadB64 += "=";
     const json = atob(payloadB64);
@@ -1574,7 +2217,33 @@ function decodeJWTPayload(token) {
 }
 
 function isJWT(val) {
-  return val && val.startsWith("eyJ") && val.split(".").length >= 2;
+  return (
+    typeof val === "string" &&
+    val.startsWith("eyJ") &&
+    val.split(".").length === 3
+  );
+}
+
+/* Returns all JWT strings found in a value — the value itself or
+   one level inside a JSON object/array. */
+function extractJWTs(val) {
+  const out = [];
+  if (typeof val !== "string") return out;
+  if (isJWT(val)) {
+    out.push(val);
+    return out;
+  }
+  const t = val.trim();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(t);
+      const vals = Array.isArray(parsed) ? parsed : Object.values(parsed);
+      vals.forEach((v) => {
+        if (isJWT(v)) out.push(v);
+      });
+    } catch {}
+  }
+  return out;
 }
 
 async function findJWTs() {
@@ -1583,66 +2252,68 @@ async function findJWTs() {
 
   const cookies = await getCookiesForUrl(tab.url);
   const jwts = [];
+  const seen = new Set();
 
   cookies.forEach((c) => {
-    if (isJWT(c.value)) {
-      const payload = decodeJWTPayload(c.value);
+    extractJWTs(c.value).forEach((token) => {
+      const payload = decodeJWTPayload(token);
       if (payload && payload.exp) {
-        jwts.push({
-          name: c.name,
-          value: c.value,
-          exp: payload.exp,
-          source: "cookie",
-          payload,
-        });
-      }
-    }
-  });
-
-  const storage = await captureStorage(tab);
-  if (!storage._error) {
-    Object.entries(storage.localStorage || {}).forEach(([k, v]) => {
-      if (isJWT(String(v))) {
-        const payload = decodeJWTPayload(String(v));
-        if (payload && payload.exp) {
+        const key = `${c.name}|cookie|${token.slice(0, 24)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
           jwts.push({
-            name: k,
-            value: v,
+            name: c.name,
+            value: token,
             exp: payload.exp,
-            source: "localStorage",
+            source: "cookie",
             payload,
           });
         }
       }
     });
-    Object.entries(storage.sessionStorage || {}).forEach(([k, v]) => {
-      if (isJWT(String(v))) {
-        const payload = decodeJWTPayload(String(v));
-        if (payload && payload.exp) {
-          jwts.push({
-            name: k,
-            value: v,
-            exp: payload.exp,
-            source: "sessionStorage",
-            payload,
-          });
-        }
-      }
+  });
+
+  const storage = await captureStorage(tab);
+  if (!storage._error) {
+    [
+      ["localStorage", storage.localStorage],
+      ["sessionStorage", storage.sessionStorage],
+    ].forEach(([source, store]) => {
+      Object.entries(store || {}).forEach(([k, v]) => {
+        extractJWTs(String(v)).forEach((token) => {
+          const payload = decodeJWTPayload(token);
+          if (payload && payload.exp) {
+            const key = `${k}|${source}|${token.slice(0, 24)}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              jwts.push({
+                name: k,
+                value: token,
+                exp: payload.exp,
+                source,
+                payload,
+              });
+            }
+          }
+        });
+      });
     });
   }
 
   return jwts;
 }
 
-let sessionTimerInterval = null;
-let _sessionCountdownNodes = null;
+function maskToken(token) {
+  if (token.length <= 16) return "••••••••";
+  return token.slice(0, 12) + "••••••" + token.slice(-4);
+}
 
 async function renderSession() {
   const jwts = await findJWTs();
 
   if (jwts.length === 0) {
     sessionContent.innerHTML =
-      '<div class="session-empty">No JWT tokens found in cookies or storage on this page.</div>';
+      '<div class="session-empty">No JWT tokens with an expiry found in cookies or storage on this page.</div>';
     _sessionCountdownNodes = null;
     return;
   }
@@ -1681,18 +2352,85 @@ async function renderSession() {
     const expiryDate = document.createElement("span");
     expiryDate.textContent =
       "Expires: " + new Date(jwt.exp * 1000).toLocaleString();
+    expiryDate.title = expiryDate.textContent;
 
     const issuer = document.createElement("span");
     if (jwt.payload.iss) issuer.textContent = "Iss: " + jwt.payload.iss;
     else if (jwt.payload.sub) issuer.textContent = "Sub: " + jwt.payload.sub;
     else issuer.textContent = "";
+    issuer.title = issuer.textContent;
 
     meta.appendChild(expiryDate);
     meta.appendChild(issuer);
 
+    /* Masked token row with intentional reveal + copy */
+    const tokenRow = document.createElement("div");
+    tokenRow.className = "session-token-row";
+
+    const tokenEl = document.createElement("span");
+    tokenEl.className = "session-token-value";
+    tokenEl.textContent = maskToken(jwt.value);
+
+    const revealBtn = document.createElement("button");
+    revealBtn.className = "row-icon";
+    revealBtn.type = "button";
+    revealBtn.title = "Reveal token";
+    revealBtn.setAttribute("aria-label", `Reveal ${jwt.name} token`);
+    revealBtn.setAttribute("aria-pressed", "false");
+    revealBtn.innerHTML = EYE_ICON_SVG;
+    revealBtn.addEventListener("click", () => {
+      const revealed = tokenEl.classList.toggle("revealed");
+      tokenEl.textContent = revealed ? jwt.value : maskToken(jwt.value);
+      revealBtn.innerHTML = revealed ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
+      revealBtn.title = revealed ? "Hide token" : "Reveal token";
+      revealBtn.setAttribute("aria-pressed", String(revealed));
+    });
+
+    const copyBtn2 = document.createElement("button");
+    copyBtn2.className = "row-icon";
+    copyBtn2.type = "button";
+    copyBtn2.title = "Copy token";
+    copyBtn2.setAttribute("aria-label", `Copy ${jwt.name} token`);
+    copyBtn2.innerHTML = COPY_ICON_SVG;
+    copyBtn2.addEventListener("click", () => {
+      copyToClipboard(jwt.value)
+        .then(() => {
+          showStatus(`Copied token ${jwt.name}`, "success");
+          copyBtn2.classList.add("copied");
+          copyBtn2.innerHTML = CHECK_ICON_SVG;
+          setTimeout(() => {
+            copyBtn2.classList.remove("copied");
+            copyBtn2.innerHTML = COPY_ICON_SVG;
+          }, 1200);
+        })
+        .catch(() => showStatus("Failed to copy token.", "error"));
+    });
+
+    const jwtIoBtn = document.createElement("button");
+    jwtIoBtn.className = "row-icon";
+    jwtIoBtn.type = "button";
+    jwtIoBtn.title = "Open in jwt.io";
+    jwtIoBtn.setAttribute("aria-label", `Open ${jwt.name} in jwt.io`);
+    jwtIoBtn.innerHTML = EXTERNAL_ICON_SVG;
+    jwtIoBtn.addEventListener("click", () => {
+      /* Token travels in the URL fragment — jwt.io decodes it
+         client-side; nothing is sent to their server. */
+      chrome.tabs.create({
+        url:
+          "https://jwt.io/#debugger-io?token=" +
+          encodeURIComponent(jwt.value),
+      });
+    });
+
+    tokenRow.appendChild(tokenEl);
+    tokenRow.appendChild(jwtIoBtn);
+    tokenRow.appendChild(revealBtn);
+    tokenRow.appendChild(copyBtn2);
+
     card.appendChild(header);
     card.appendChild(countdown);
     card.appendChild(meta);
+    card.appendChild(tokenRow);
     fragment.appendChild(card);
   });
   sessionContent.appendChild(fragment);
@@ -1725,9 +2463,32 @@ function updateSessionCountdowns() {
 }
 
 /* ============================================================
-   KEYBOARD SHORTCUTS
+   KEYBOARD SHORTCUTS (active while the popup is focused)
    ============================================================ */
 document.addEventListener("keydown", (e) => {
+  /* Escape closes the confirm dialog / settings / token box first */
+  if (e.key === "Escape") {
+    if (!confirmOverlay.hidden) {
+      _closeConfirm(false);
+      return;
+    }
+    if (tokenBox.classList.contains("show")) {
+      hideTokenBox();
+      return;
+    }
+    if (settingsPanel.classList.contains("show")) {
+      toggleSettingsPanel(false);
+      return;
+    }
+    const gp = $("panel-game");
+    if (gp && gp.classList.contains("active")) {
+      closeGamePanel();
+      return;
+    }
+    return;
+  }
+
+  if (!confirmOverlay.hidden) return;
   if (!(e.ctrlKey || e.metaKey) || !e.shiftKey) return;
 
   const key = e.key.toLowerCase();
@@ -1746,3 +2507,4 @@ document.addEventListener("keydown", (e) => {
 /* ============================================================
    INIT
    ============================================================ */
+updateSelectionSummary();

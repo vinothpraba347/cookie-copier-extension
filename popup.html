@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="haunted">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,209 +7,10 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <!-- Haunted decorative background (non-interactive) -->
-    <div class="h-bg" aria-hidden="true">
-      <div class="h-stars"></div>
-      <div class="h-moon"></div>
-      <div class="h-house">
-        <svg
-          viewBox="0 0 120 60"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <polygon
-            points="10,60 10,28 22,28 30,18 38,28 50,28 50,12 60,4 70,12 70,28 82,28 90,18 98,28 110,28 110,60"
-            fill="#080808"
-          ></polygon>
-          <rect x="30" y="38" width="8" height="10" fill="#1b1025"></rect>
-          <rect x="82" y="38" width="8" height="10" fill="#1b1025"></rect>
-          <rect x="56" y="40" width="8" height="20" fill="#1b1025"></rect>
-        </svg>
-      </div>
-      <div class="h-bat h-bat--1">
-        <svg
-          viewBox="0 0 24 14"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M12 4c-1-2-3-3-5-3 1 1 1 2 1 3-2-1-4-1-6 0 2 2 4 3 5 4-2 1-3 2-4 4 2-1 4-1 6 0 1 1 2 2 3 2s2-1 3-2c2-1 4-1 6 0-1-2-2-3-4-4 1-1 3-2 5-4-2-1-4-1-6 0 0-1 0-2 1-3-2 0-4 1-5 3z"
-          ></path>
-        </svg>
-      </div>
-      <div class="h-bat h-bat--2">
-        <svg
-          viewBox="0 0 24 14"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M12 4c-1-2-3-3-5-3 1 1 1 2 1 3-2-1-4-1-6 0 2 2 4 3 5 4-2 1-3 2-4 4 2-1 4-1 6 0 1 1 2 2 3 2s2-1 3-2c2-1 4-1 6 0-1-2-2-3-4-4 1-1 3-2 5-4-2-1-4-1-6 0 0-1 0-2 1-3-2 0-4 1-5 3z"
-          ></path>
-        </svg>
-      </div>
-      <div class="h-cobweb h-cobweb--tl">
-        <svg
-          viewBox="0 0 70 70"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="0.8"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <line x1="0" y1="0" x2="70" y2="70"></line>
-          <line x1="0" y1="0" x2="70" y2="35"></line>
-          <line x1="0" y1="0" x2="35" y2="70"></line>
-          <line x1="0" y1="0" x2="70" y2="0"></line>
-          <line x1="0" y1="0" x2="0" y2="70"></line>
-          <path d="M0 0 Q12 12 24 12"></path>
-          <path d="M0 0 Q18 18 36 18"></path>
-          <path d="M0 0 Q24 24 48 24"></path>
-          <path d="M0 0 Q10 10 10 20"></path>
-          <path d="M0 0 Q20 20 20 40"></path>
-        </svg>
-      </div>
-      <div class="h-cobweb h-cobweb--br">
-        <svg
-          viewBox="0 0 70 70"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="0.8"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <line x1="0" y1="0" x2="70" y2="70"></line>
-          <line x1="0" y1="0" x2="70" y2="35"></line>
-          <line x1="0" y1="0" x2="35" y2="70"></line>
-          <path d="M0 0 Q12 12 24 12"></path>
-          <path d="M0 0 Q18 18 36 18"></path>
-          <path d="M0 0 Q24 24 48 24"></path>
-        </svg>
-      </div>
-      <div class="h-spider">
-        <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <circle cx="12" cy="12" r="4"></circle>
-          <line
-            x1="12"
-            y1="8"
-            x2="4"
-            y2="2"
-            stroke="currentColor"
-            stroke-width="1"
-          ></line>
-          <line
-            x1="12"
-            y1="8"
-            x2="20"
-            y2="2"
-            stroke="currentColor"
-            stroke-width="1"
-          ></line>
-          <line
-            x1="12"
-            y1="16"
-            x2="6"
-            y2="22"
-            stroke="currentColor"
-            stroke-width="1"
-          ></line>
-          <line
-            x1="12"
-            y1="16"
-            x2="18"
-            y2="22"
-            stroke="currentColor"
-            stroke-width="1"
-          ></line>
-        </svg>
-      </div>
-      <div class="h-ghost">
-        <svg
-          viewBox="0 0 24 28"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M12 1C7 1 4 5 4 10v13l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V10c0-5-3-9-8-9zM9 9a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"
-          ></path>
-        </svg>
-      </div>
-      <div class="h-graveyard">
-        <svg
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path d="M3 16V7c0-2 2-3 4-3s4 1 4 3v9H3z"></path>
-        </svg>
-        <svg
-          class="h-grass"
-          viewBox="0 0 12 10"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M1 10V4l1 1V10zM4 10V2l1 1V10zM7 10V4l1 1V10zM10 10V3l1 1V10z"
-          ></path>
-        </svg>
-        <svg
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path d="M5 16V8c0-2 2-3 3-3s3 1 3 3v8H5z"></path>
-        </svg>
-        <svg
-          class="h-grass"
-          viewBox="0 0 12 10"
-          fill="currentColor"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M1 10V4l1 1V10zM4 10V2l1 1V10zM7 10V4l1 1V10zM10 10V3l1 1V10z"
-          ></path>
-        </svg>
-      </div>
-    </div>
     <!-- Header -->
-    <div class="header">
-      <h1>
-        <span class="h-pumpkin" aria-hidden="true">
-          <svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M12 4c-1 0-2 .3-2 .7C9 4.3 8 4 7 4 4 4 2 6.5 2 10s2 6 5 6c1 0 2-.3 3-.7.7.4 1.7.7 2 .7s1.3-.3 2-.7c1 .4 2 .7 3 .7 3 0 5-2.5 5-6s-2-6-5-6c-1 0-2 .3-3 .7-.7-.4-1.7-.7-2-.7z"
-              fill="#ff9d2e"
-              stroke="#080808"
-              stroke-width="1"
-            ></path>
-            <rect
-              x="11"
-              y="2"
-              width="2"
-              height="3"
-              fill="#304d2a"
-              stroke="#080808"
-              stroke-width="0.5"
-            ></rect>
-            <path d="M9 9l1 1-1 1zM15 9l-1 1 1 1z" fill="#080808"></path>
-          </svg>
-        </span>
-        TokenHop
-      </h1>
-      <p>Hop cookies &amp; storage across sites</p>
-      <div class="header-actions">
-        <button
-          class="icon-btn settings-btn"
-          id="settingsBtn"
-          title="Select cookies"
-          aria-label="Settings"
-        >
+    <header class="header">
+      <div class="brand">
+        <span class="logo" id="brandLogo" aria-hidden="true">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -218,69 +19,123 @@
             stroke-linecap="round"
             stroke-linejoin="round"
           >
-            <circle cx="12" cy="12" r="3"></circle>
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-            ></path>
+            <path d="M8 3 4 7l4 4" />
+            <path d="M4 7h16" />
+            <path d="m16 21 4-4-4-4" />
+            <path d="M20 17H4" />
           </svg>
+        </span>
+        <div class="brand-text">
+          <h1>TokenHop</h1>
+          <p>Hop cookies &amp; storage across sites</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button
+        class="icon-btn"
+        id="settingsBtn"
+        type="button"
+        title="Select data"
+        aria-label="Select data to copy"
+        aria-expanded="false"
+        aria-controls="settingsPanel"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"
+          />
+        </svg>
         </button>
       </div>
-    </div>
+    </header>
 
-    <!-- Settings panel (selectors) -->
-    <div
-      class="settings-panel"
+    <!-- Settings panel (data selection) -->
+    <section
+      class="panel settings-panel"
       id="settingsPanel"
       role="region"
-      aria-label="Data selection"
+      aria-label="Select data to copy"
     >
-      <h2>Select Data to Copy</h2>
+      <div class="panel-head">
+        <h2>Select data to copy</h2>
+        <span class="panel-domain" id="settingsDomain"></span>
+      </div>
       <div
         class="subtab-bar"
         role="tablist"
         aria-label="Storage type selection"
       >
-        <div
+        <button
+          type="button"
           class="subtab active"
           data-subtab="cookies"
           role="tab"
-          tabindex="0"
+          id="stab-cookies"
           aria-selected="true"
+          aria-controls="subtab-cookies"
         >
-          🍪 Cookies
-        </div>
-        <div
+          Cookies
+        </button>
+        <button
+          type="button"
           class="subtab"
           data-subtab="local"
           role="tab"
-          tabindex="0"
+          id="stab-local"
           aria-selected="false"
+          aria-controls="subtab-local"
+          tabindex="-1"
         >
-          💾 Local
-        </div>
-        <div
+          Local
+        </button>
+        <button
+          type="button"
           class="subtab"
           data-subtab="session"
           role="tab"
-          tabindex="0"
+          id="stab-session"
           aria-selected="false"
+          aria-controls="subtab-session"
+          tabindex="-1"
         >
-          📦 Session
-        </div>
+          Session
+        </button>
       </div>
-      <div class="subtab-panel active" id="subtab-cookies" role="tabpanel">
+      <div
+        class="subtab-panel active"
+        id="subtab-cookies"
+        role="tabpanel"
+        aria-labelledby="stab-cookies"
+      >
         <div id="cookieList"></div>
       </div>
-      <div class="subtab-panel" id="subtab-local" role="tabpanel">
+      <div
+        class="subtab-panel"
+        id="subtab-local"
+        role="tabpanel"
+        aria-labelledby="stab-local"
+      >
         <div id="lsList"></div>
       </div>
-      <div class="subtab-panel" id="subtab-session" role="tabpanel">
+      <div
+        class="subtab-panel"
+        id="subtab-session"
+        role="tabpanel"
+        aria-labelledby="stab-session"
+      >
         <div id="ssList"></div>
       </div>
       <div class="settings-section">
         <h3>Options</h3>
         <div class="cookie-toggle">
-          <span>Auto Refresh after Paste</span>
+          <span>Auto reload page after paste</span>
           <label class="switch">
             <input type="checkbox" id="autoRefreshToggle" />
             <span class="slider"></span>
@@ -290,59 +145,84 @@
       <div class="settings-section">
         <div class="cookie-toggle cache-row">
           <span class="cache-label"
-            >Cache: <strong id="cacheSize" class="cache-size">--</strong></span
+            >Storage used: <strong id="cacheSize">--</strong></span
           >
-          <button class="btn-clear-cache" id="clearCacheBtn">
-            Reset Extension
+          <button
+            class="btn btn-danger-ghost btn-small"
+            id="clearCacheBtn"
+            type="button"
+          >
+            Reset extension
           </button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- Tab bar -->
-    <div class="tab-bar" role="tablist" aria-label="Main navigation">
-      <div
+    <!-- Main tab bar -->
+    <nav class="tab-bar" role="tablist" aria-label="Main navigation">
+      <button
+        type="button"
         class="tab active"
         data-tab="cookies"
         role="tab"
-        tabindex="0"
+        id="tab-cookies"
         aria-selected="true"
+        aria-controls="panel-cookies"
       >
         Cookies
-      </div>
-      <div
+      </button>
+      <button
+        type="button"
         class="tab"
         data-tab="devtools"
         role="tab"
-        tabindex="0"
+        id="tab-devtools"
         aria-selected="false"
+        aria-controls="panel-devtools"
+        tabindex="-1"
       >
         Dev Tools
-      </div>
-      <div
+      </button>
+      <button
+        type="button"
         class="tab"
         data-tab="session"
         role="tab"
-        tabindex="0"
+        id="tab-session"
         aria-selected="false"
+        aria-controls="panel-session"
+        tabindex="-1"
       >
         Session
-      </div>
-      <div
+      </button>
+      <button
+        type="button"
         class="tab"
         data-tab="profiles"
         role="tab"
-        tabindex="0"
+        id="tab-profiles"
         aria-selected="false"
+        aria-controls="panel-profiles"
+        tabindex="-1"
       >
         Profiles
-      </div>
-    </div>
+      </button>
+    </nav>
 
     <!-- Tab 1: Cookies -->
-    <div class="tab-panel active" id="panel-cookies" role="tabpanel">
+    <section
+      class="tab-panel active"
+      id="panel-cookies"
+      role="tabpanel"
+      aria-labelledby="tab-cookies"
+      tabindex="0"
+    >
       <div class="action-row">
-        <button class="btn btn-copy" id="copyBtn" title="Copy (Ctrl+Shift+C)">
+        <button
+          class="btn btn-primary"
+          id="copyBtn"
+          title="Copy selected data (Ctrl+Shift+C)"
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -359,9 +239,9 @@
           Copy
         </button>
         <button
-          class="btn btn-paste"
+          class="btn btn-secondary"
           id="pasteBtn"
-          title="Paste (Ctrl+Shift+V)"
+          title="Paste stored data (Ctrl+Shift+V)"
         >
           <svg
             viewBox="0 0 24 24"
@@ -379,7 +259,13 @@
           Paste
         </button>
       </div>
-      <button class="btn btn-view" id="viewBtn">
+      <div class="hint-row">
+        <span class="hint-text" id="selectionSummary">Loading…</span>
+        <button type="button" class="link-btn" id="openSettingsBtn">
+          Select data
+        </button>
+      </div>
+      <button class="btn btn-secondary btn-block" id="viewBtn" type="button">
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -391,81 +277,23 @@
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
           <circle cx="12" cy="12" r="3"></circle>
         </svg>
-        View Stored Data
+        View stored data
       </button>
-    </div>
+    </section>
 
     <!-- Tab 2: Dev Tools -->
-    <div class="tab-panel" id="panel-devtools" role="tabpanel">
-      <div class="section-label">Clear Site Data</div>
-      <div class="grid-2x2">
-        <button class="btn btn-danger" id="clearCookiesBtn">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path
-              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-            ></path>
-          </svg>
-          Clear Cookies
-        </button>
-        <button class="btn btn-danger" id="clearLocalBtn">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path
-              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-            ></path>
-          </svg>
-          Clear Local
-        </button>
-        <button class="btn btn-danger" id="clearSessionBtn">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path
-              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-            ></path>
-          </svg>
-          Clear Session
-        </button>
-        <button class="btn btn-warning" id="nukeBtn">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="12" y1="8" x2="12" y2="12"></line>
-            <line x1="12" y1="16" x2="12.01" y2="16"></line>
-          </svg>
-          Nuke All
-        </button>
-      </div>
-
-      <hr class="divider" />
-      <div class="section-label">Share (only selected data)</div>
+    <section
+      class="tab-panel"
+      id="panel-devtools"
+      role="tabpanel"
+      aria-labelledby="tab-devtools"
+      tabindex="0"
+    >
+      <div class="section-label">Share snapshot</div>
+      <p class="warning-note">
+        Shared data contains raw cookies and tokens — anyone with the string
+        can use it. Share only over trusted channels.
+      </p>
       <div class="action-row">
         <button
           class="btn btn-secondary"
@@ -484,9 +312,9 @@
             <polyline points="16 6 12 2 8 6"></polyline>
             <line x1="12" y1="2" x2="12" y2="15"></line>
           </svg>
-          Copy Shareable
+          Copy shareable
         </button>
-        <button class="btn btn-secondary" id="feedDataBtn">
+        <button class="btn btn-secondary" id="feedDataBtn" type="button">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -499,60 +327,358 @@
             <polyline points="17 8 12 3 7 8"></polyline>
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
-          Feed Data
+          Feed data
         </button>
       </div>
-
-      <!-- Feed Data section (hidden by default) -->
       <div class="feed-section" id="feedSection">
         <textarea
           class="text-input"
           id="feedInput"
-          placeholder="Paste shared data here (TH1:...)"
+          placeholder="Paste shared data here (TH1:…)"
           aria-label="Shared data input"
         ></textarea>
         <div class="action-row feed-actions">
-          <button class="btn btn-copy" id="feedApplyBtn">Apply Data</button>
-          <button class="btn btn-secondary" id="feedCancelBtn">Cancel</button>
+          <button class="btn btn-primary" id="feedApplyBtn" type="button">
+            Apply data
+          </button>
+          <button class="btn btn-secondary" id="feedCancelBtn" type="button">
+            Cancel
+          </button>
         </div>
       </div>
-    </div>
+
+      <hr class="divider" />
+      <div class="section-label danger-label">Danger zone</div>
+      <div class="grid-2x2">
+        <button class="btn btn-danger-ghost" id="clearCookiesBtn" type="button">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path
+              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+            ></path>
+          </svg>
+          Clear cookies
+        </button>
+        <button class="btn btn-danger-ghost" id="clearLocalBtn" type="button">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path
+              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+            ></path>
+          </svg>
+          Clear local
+        </button>
+        <button class="btn btn-danger-ghost" id="clearSessionBtn" type="button">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path
+              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+            ></path>
+          </svg>
+          Clear session
+        </button>
+        <button class="btn btn-danger" id="nukeBtn" type="button">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          Nuke all
+        </button>
+      </div>
+    </section>
 
     <!-- Tab 3: Session -->
-    <div class="tab-panel" id="panel-session" role="tabpanel">
-      <div class="section-label">Session Expiry Timer</div>
+    <section
+      class="tab-panel"
+      id="panel-session"
+      role="tabpanel"
+      aria-labelledby="tab-session"
+      tabindex="0"
+    >
+      <div class="section-label">Session expiry</div>
       <div id="sessionContent"></div>
-    </div>
+    </section>
 
     <!-- Tab 4: Profiles -->
-    <div class="tab-panel" id="panel-profiles" role="tabpanel">
-      <div class="section-label">Save Current Cookies as Profile</div>
+    <section
+      class="tab-panel"
+      id="panel-profiles"
+      role="tabpanel"
+      aria-labelledby="tab-profiles"
+      tabindex="0"
+    >
+      <div class="section-label">Save snapshot as profile</div>
+      <p class="hint-text block-hint">
+        Profiles store your most recent Copy snapshot (cookies + storage).
+      </p>
       <div class="input-row">
         <input
           type="text"
           class="text-input"
           id="profileNameInput"
-          placeholder="Profile name (e.g. Admin, QA User)"
+          placeholder="Profile name (e.g. Admin, QA user)"
           aria-label="Profile name"
         />
         <button
-          class="btn btn-copy btn-small save-profile-btn"
+          class="btn btn-primary btn-small save-profile-btn"
           id="saveProfileBtn"
+          type="button"
         >
           Save
         </button>
       </div>
-      <div class="section-label">Saved Profiles</div>
+      <div class="section-label">Saved profiles</div>
       <div class="profile-list" id="profileList"></div>
-    </div>
+    </section>
 
-    <!-- Status (shared across tabs) -->
+    <!-- Hidden game easter egg (no tab — toggled by the header castle button) -->
+    <section
+      class="tab-panel"
+      id="panel-game"
+      aria-label="Hidden game"
+    >
+      <div class="section-label cb-label-row">
+        Castle Buster — 2-player siege
+        <span class="cb-label-btns">
+        <button
+          class="icon-btn"
+          id="cbSettingsBtn"
+          type="button"
+          title="Game settings"
+          aria-label="Game settings"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="3"></circle>
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1 2 2 0 0 1-2 2z"
+            ></path>
+          </svg>
+        </button>
+        <button
+          class="icon-btn"
+          id="gameHideBtn"
+          type="button"
+          title="Hide game"
+          aria-label="Hide game"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+        </span>
+      </div>
+      <div class="game-modes" role="group" aria-label="Game mode">
+        <button
+          class="btn btn-secondary btn-small game-mode-btn"
+          id="gmLocal"
+          type="button"
+        >
+          Local 2P
+        </button>
+        <button
+          class="btn btn-secondary btn-small game-mode-btn"
+          id="gmBot"
+          type="button"
+        >
+          vs Bot
+        </button>
+        <button
+          class="btn btn-secondary btn-small game-mode-btn"
+          id="gmOnline"
+          type="button"
+        >
+          Room play
+        </button>
+      </div>
+      <div class="game-score" id="gameScore">
+        <span class="gp gp1" id="gp1Label">P1</span>
+        <span class="game-score-val" id="gameScoreVal">—</span>
+        <span class="gp gp2" id="gp2Label">P2</span>
+      </div>
+      <div class="cb-stage" id="cbStage" hidden>
+        <canvas
+          id="cbCanvas"
+          tabindex="0"
+          aria-label="Castle Buster battlefield — drag to aim, release to fire"
+        ></canvas>
+        <div class="cb-wind" id="cbWind" hidden>
+          <span class="cb-wind-arrow" id="cbWindArrow">·</span>
+          <span id="cbWindVal">calm</span>
+        </div>
+        <div class="cb-aim" id="cbAim" hidden>45° · 62%</div>
+        <div class="cb-banner" id="cbBanner" hidden></div>
+        <div class="cb-winner" id="cbWinner" hidden>
+          <div class="cb-winner-title" id="cbWinnerTitle"></div>
+          <div class="cb-winner-sub" id="cbWinnerSub"></div>
+          <button
+            class="btn btn-primary btn-small"
+            id="cbNextBtn"
+            type="button"
+            hidden
+          >
+            Next round
+          </button>
+        </div>
+      </div>
+      <div class="cb-controls" id="cbControls" hidden>
+        <label class="cb-slider">
+          <span>∠</span>
+          <input type="range" id="cbAngle" min="5" max="85" value="45" aria-label="Shot angle" />
+        </label>
+        <label class="cb-slider">
+          <span>⚡</span>
+          <input type="range" id="cbPower" min="10" max="100" value="62" aria-label="Shot power" />
+        </label>
+        <button class="btn btn-primary btn-small" id="cbFireBtn" type="button">
+          Fire
+        </button>
+      </div>
+      <div class="cb-settings" id="cbSettings" hidden>
+        <div class="cb-set-row">
+          <label for="cbSetWind">Wind</label>
+          <input type="checkbox" id="cbSetWind" class="check-input" checked />
+        </div>
+        <div class="cb-set-row">
+          <label for="cbSetBot">Bot level</label>
+          <select class="select-input" id="cbSetBot">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <div class="cb-set-row">
+          <label for="cbSetSound">Sound</label>
+          <input type="checkbox" id="cbSetSound" class="check-input" checked />
+        </div>
+      </div>
+      <div class="game-online" id="gameOnline" hidden>
+        <div class="input-row">
+          <input
+            type="text"
+            class="text-input"
+            id="netName"
+            maxlength="12"
+            placeholder="Your name"
+            aria-label="Your name"
+          />
+        </div>
+        <div class="input-row">
+          <button
+            class="btn btn-primary btn-small"
+            id="netCreateBtn"
+            type="button"
+          >
+            Create room
+          </button>
+          <input
+            type="text"
+            class="text-input game-code-input"
+            id="netCodeIn"
+            maxlength="6"
+            placeholder="CODE"
+            aria-label="Room code"
+          />
+          <button
+            class="btn btn-secondary btn-small"
+            id="netJoinBtn"
+            type="button"
+          >
+            Join
+          </button>
+        </div>
+        <div class="game-lobby" id="gameLobby" hidden>
+          <div class="game-lobby-head">
+            <span class="game-room-code" id="roomCode">------</span>
+            <button
+              class="btn btn-secondary btn-small"
+              id="roomCopyBtn"
+              type="button"
+            >
+              Copy
+            </button>
+            <span class="game-room-timer" id="roomTimer" title="Room auto-closes">30:00</span>
+          </div>
+          <div class="game-roster" id="gameRoster"></div>
+          <div class="input-row">
+            <button
+              class="btn btn-primary btn-small"
+              id="roomStartBtn"
+              type="button"
+            >
+              Start round
+            </button>
+            <button
+              class="btn btn-secondary btn-small"
+              id="roomLockBtn"
+              type="button"
+            >
+              Lock room
+            </button>
+            <button class="btn btn-danger btn-small" id="roomLeaveBtn" type="button">
+              Leave
+            </button>
+          </div>
+        </div>
+        <div class="game-net-status" id="netStatus"></div>
+      </div>
+      <div class="cb-log" id="cbLog" aria-label="Game activity"></div>
+      <p class="hint-text block-hint" id="gameHint">
+        Pull the sling back to aim — release to fire. Knock out every defender to win. Rooms are 1v1 and close after 30 min.
+      </p>
+    </section>
+
+    <!-- Status / toast -->
     <div class="status" id="status" role="status" aria-live="polite">
       <button
         class="status-close"
         id="statusClose"
+        type="button"
         title="Dismiss"
-        aria-label="Dismiss status"
+        aria-label="Dismiss notification"
       >
         <svg
           viewBox="0 0 24 24"
@@ -568,12 +694,38 @@
       </button>
     </div>
 
-    <!-- Token box (stored cookies view) -->
-    <div class="token-box" id="tokenBox">
-      <label>Stored Cookies</label>
+    <!-- Stored data view -->
+    <section class="panel token-box" id="tokenBox" aria-label="Stored data">
+      <div class="panel-head">
+        <h2>Stored data</h2>
+      </div>
       <div class="token-value" id="tokenValue"></div>
+    </section>
+
+    <!-- Confirmation modal -->
+    <div class="modal-overlay" id="confirmOverlay" hidden>
+      <div
+        class="modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirmTitle"
+        aria-describedby="confirmMsg"
+      >
+        <h2 id="confirmTitle"></h2>
+        <p id="confirmMsg"></p>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" id="confirmCancel" type="button">
+            Cancel
+          </button>
+          <button class="btn btn-danger" id="confirmOk" type="button">
+            Confirm
+          </button>
+        </div>
+      </div>
     </div>
 
     <script src="popup.js"></script>
+    <script src="lib/peerjs.min.js"></script>
+    <script src="game.js"></script>
   </body>
 </html>
