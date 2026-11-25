@@ -513,10 +513,8 @@ function initTabGroup(selector, { onSwitch } = {}) {
 let sessionTimerInterval = null;
 let _sessionCountdownNodes = null;
 
-const mainTabs = initTabGroup(".tab", {
+initTabGroup(".tab", {
   onSwitch: (name) => {
-    const gp = $("panel-game");
-    if (gp) gp.classList.remove("active");
     if (name === "session") renderSession();
     if (name === "profiles") renderProfiles();
     if (name !== "session" && sessionTimerInterval) {
@@ -525,47 +523,6 @@ const mainTabs = initTabGroup(".tab", {
     }
   },
 });
-
-/* ---------- hidden game easter egg ---------- */
-/* The game panel has no tab — triple-click the logo to open it,
-   single-click the logo (or the ✕ inside) to go home. */
-let preGameTab = "cookies";
-function openGamePanel() {
-  const gp = $("panel-game");
-  if (!gp || gp.classList.contains("active")) return;
-  if (settingsPanel.classList.contains("show")) toggleSettingsPanel(false);
-  if (tokenBox.classList.contains("show")) hideTokenBox();
-  preGameTab =
-    (document.querySelector(".tab.active") || {}).dataset?.tab || "cookies";
-  document.querySelectorAll(".tab").forEach((t) => {
-    t.classList.remove("active");
-    t.setAttribute("aria-selected", "false");
-    t.tabIndex = -1;
-  });
-  document
-    .querySelectorAll(".tab-panel")
-    .forEach((p) => p.classList.remove("active"));
-  gp.classList.add("active");
-}
-function closeGamePanel() {
-  const gp = $("panel-game");
-  if (gp) gp.classList.remove("active");
-  mainTabs.activate(preGameTab);
-}
-function goHome() {
-  const gp = $("panel-game");
-  if (gp) gp.classList.remove("active");
-  if (settingsPanel.classList.contains("show")) toggleSettingsPanel(false);
-  mainTabs.activate("cookies");
-}
-const gameHideBtn = $("gameHideBtn");
-if (gameHideBtn) gameHideBtn.addEventListener("click", closeGamePanel);
-const brandLogo = $("brandLogo");
-if (brandLogo)
-  brandLogo.addEventListener("click", (e) => {
-    if (e.detail >= 3) openGamePanel();
-    else if (e.detail === 1) goHome();
-  });
 
 initTabGroup(".subtab-bar .subtab[data-subtab]");
 
@@ -2478,11 +2435,6 @@ document.addEventListener("keydown", (e) => {
     }
     if (settingsPanel.classList.contains("show")) {
       toggleSettingsPanel(false);
-      return;
-    }
-    const gp = $("panel-game");
-    if (gp && gp.classList.contains("active")) {
-      closeGamePanel();
       return;
     }
     return;
