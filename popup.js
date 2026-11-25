@@ -17,6 +17,8 @@ const settingsDomain = $("settingsDomain");
 const cookieList = $("cookieList");
 const lsList = $("lsList");
 const ssList = $("ssList");
+const idbList = $("idbList");
+const cacheList = $("cacheList");
 const statusEl = $("status");
 const tokenBox = $("tokenBox");
 const tokenValue = $("tokenValue");
@@ -25,6 +27,7 @@ const autoRefreshToggle = $("autoRefreshToggle");
 const clearCacheBtn = $("clearCacheBtn");
 const cacheSizeEl = $("cacheSize");
 const statusClose = $("statusClose");
+const themeBtn = $("themeBtn");
 
 const copyShareableBtn = $("copyShareableBtn");
 const feedDataBtn = $("feedDataBtn");
@@ -36,6 +39,9 @@ const feedCancelBtn = $("feedCancelBtn");
 const clearCookiesBtn = $("clearCookiesBtn");
 const clearLocalBtn = $("clearLocalBtn");
 const clearSessionBtn = $("clearSessionBtn");
+const clearIdbBtn = $("clearIdbBtn");
+const clearCachesBtn = $("clearCachesBtn");
+const clearSwBtn = $("clearSwBtn");
 const nukeBtn = $("nukeBtn");
 
 const profileNameInput = $("profileNameInput");
@@ -78,6 +84,34 @@ const VALID_SAME_SITE = new Set([
   "strict",
   "unspecified",
 ]);
+
+/* ============================================================
+   THEME — dark (default) / light, persisted per profile
+   ============================================================ */
+const MOON_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+const SUN_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg>';
+
+function applyTheme(theme) {
+  const light = theme === "light";
+  if (light) document.body.dataset.theme = "light";
+  else delete document.body.dataset.theme;
+  if (themeBtn) {
+    themeBtn.innerHTML = light ? SUN_ICON_SVG : MOON_ICON_SVG;
+    const label = light ? "Switch to dark theme" : "Switch to light theme";
+    themeBtn.title = label;
+    themeBtn.setAttribute("aria-label", label);
+  }
+}
+
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const next = document.body.dataset.theme === "light" ? "dark" : "light";
+    applyTheme(next);
+    setStorage({ theme: next }).catch(() => {});
+  });
+}
 
 /* ============================================================
    PROMISIFIED CHROME API WRAPPERS
@@ -139,6 +173,21 @@ function setStorage(obj) {
 function clearStorage() {
   return new Promise((resolve) => {
     chrome.storage.local.clear(() => resolve());
+  });
+}
+
+/* Origin-scoped wipe via chrome.browsingData — reliable even when
+   other tabs hold the data open (unlike in-page deleteDatabase). */
+function removeBrowsingData(origins, dataToRemove) {
+  return new Promise((resolve) => {
+    if (!chrome.browsingData) {
+      resolve({ _error: "browsingData API not available" });
+      return;
+    }
+    chrome.browsingData.remove({ origins }, dataToRemove, () => {
+      const err = chrome.runtime.lastError;
+      resolve(err ? { _error: err.message } : { ok: true });
+    });
   });
 }
 
@@ -285,11 +334,13 @@ function formatCount(ms) {
   return sec + "s";
 }
 
-function summarizeCounts(ck, lk, sk) {
+function summarizeCounts(ck, lk, sk, idb, cs) {
   const parts = [];
   if (ck > 0) parts.push(`${ck} cookie${ck > 1 ? "s" : ""}`);
   if (lk > 0) parts.push(`${lk} localStorage item${lk > 1 ? "s" : ""}`);
   if (sk > 0) parts.push(`${sk} sessionStorage item${sk > 1 ? "s" : ""}`);
+  if (idb > 0) parts.push(`${idb} IndexedDB db${idb > 1 ? "s" : ""}`);
+  if (cs > 0) parts.push(`${cs} cache${cs > 1 ? "s" : ""}`);
   return parts.join(", ") || "nothing";
 }
 
@@ -570,14 +621,18 @@ async function updateSelectionSummary() {
     `selectedCookies_${domain}`,
     `selectedLS_${domain}`,
     `selectedSS_${domain}`,
+    `selectedIDB_${domain}`,
+    `selectedCaches_${domain}`,
   ]);
   const ck = (result[`selectedCookies_${domain}`] || []).length;
   const lk = (result[`selectedLS_${domain}`] || []).length;
   const sk = (result[`selectedSS_${domain}`] || []).length;
+  const ik = (result[`selectedIDB_${domain}`] || []).length;
+  const nk = (result[`selectedCaches_${domain}`] || []).length;
   selectionSummary.textContent =
-    ck + lk + sk === 0
+    ck + lk + sk + ik + nk === 0
       ? "Nothing selected — Copy will have nothing to grab"
-      : `Selected: ${summarizeCounts(ck, lk, sk)}`;
+      : `Selected: ${summarizeCounts(ck, lk, sk, ik, nk)}`;
 }
 
 /* ============================================================
@@ -614,7 +669,10 @@ async function captureStorage(tab) {
     };
   }
 
-  const result = await executeScript(tab.id, () => {
+  /* Metadata only for IndexedDB / Cache Storage — names and record
+     counts, never record payloads. Full reads happen on explicit
+     copy via captureIDBData / captureCacheData, keeping this call cheap. */
+  const result = await executeScript(tab.id, async () => {
     const ls = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -625,7 +683,74 @@ async function captureStorage(tab) {
       const k = sessionStorage.key(i);
       ss[k] = sessionStorage.getItem(k);
     }
-    return { localStorage: ls, sessionStorage: ss };
+
+    const idb = [];
+    try {
+      if (typeof indexedDB !== "undefined" && indexedDB.databases) {
+        const dbs = await indexedDB.databases();
+        for (const d of dbs) {
+          if (!d || !d.name) continue;
+          try {
+            const db = await new Promise((res, rej) => {
+              const req = indexedDB.open(d.name);
+              req.onsuccess = () => res(req.result);
+              req.onerror = () => rej(req.error);
+              req.onblocked = () => rej(new Error("blocked"));
+            });
+            const version = db.version;
+            let stores = [...db.objectStoreNames].map((name) => ({
+              name,
+              count: -1,
+            }));
+            try {
+              if (stores.length > 0) {
+                const tx = db.transaction([...db.objectStoreNames]);
+                stores = await Promise.all(
+                  stores.map(
+                    (s) =>
+                      new Promise((res) => {
+                        const c = tx.objectStore(s.name).count();
+                        c.onsuccess = () =>
+                          res({ name: s.name, count: c.result });
+                        c.onerror = () => res({ name: s.name, count: -1 });
+                      }),
+                  ),
+                );
+              }
+            } catch (_) {}
+            db.close();
+            idb.push({ name: d.name, version, stores });
+          } catch (_) {
+            idb.push({ name: d.name, version: d.version || 0, stores: [] });
+          }
+        }
+      }
+    } catch (_) {}
+
+    const cs = [];
+    try {
+      if (typeof caches !== "undefined") {
+        const names = await caches.keys();
+        for (const n of names) {
+          try {
+            const cache = await caches.open(n);
+            const reqs = await cache.keys();
+            cs.push({ name: n, count: reqs.length });
+          } catch (_) {
+            cs.push({ name: n, count: -1 });
+          }
+        }
+      }
+    } catch (_) {}
+
+    return {
+      localStorage: ls,
+      sessionStorage: ss,
+      indexedDB: idb,
+      cacheStorage: cs,
+      idbUnsupported:
+        typeof indexedDB === "undefined" || !indexedDB.databases,
+    };
   });
 
   if (result._error) return result;
@@ -663,6 +788,416 @@ async function injectStorage(tab, lsData, ssData) {
   );
 }
 
+/* ---------- IndexedDB capture / restore ----------
+   Injected functions are serialized to source — they cannot use
+   popup-scope helpers, so ser/deser/base64 helpers are declared
+   inside each function body. */
+
+/* Reads every record in the named databases. Values and keys are
+   tagged-serialized because executeScript results must be
+   JSON-serializable while IDB holds structured-clone values. */
+async function captureIDBData(tab, dbNames) {
+  if (!chrome.scripting) {
+    return { _error: "scripting API not available" };
+  }
+  return executeScript(
+    tab.id,
+    async (names) => {
+      function u8ToB64(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        const CH = 0x8000;
+        for (let i = 0; i < bytes.length; i += CH) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+        }
+        return btoa(bin);
+      }
+      async function ser(v) {
+        if (v === undefined) return { __t: "undef" };
+        if (v === null) return null;
+        const t = typeof v;
+        if (t === "string" || t === "number" || t === "boolean") return v;
+        if (t === "bigint") return { __t: "BigInt", v: v.toString() };
+        if (v instanceof Date) return { __t: "Date", v: v.toISOString() };
+        if (v instanceof RegExp)
+          return { __t: "RegExp", v: [v.source, v.flags] };
+        if (v instanceof ArrayBuffer)
+          return { __t: "ArrayBuffer", v: u8ToB64(v) };
+        if (ArrayBuffer.isView(v)) {
+          return {
+            __t: v.constructor.name,
+            v: u8ToB64(
+              v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength),
+            ),
+          };
+        }
+        if (typeof Blob !== "undefined" && v instanceof Blob) {
+          return {
+            __t: "Blob",
+            type: v.type || "",
+            v: u8ToB64(await v.arrayBuffer()),
+          };
+        }
+        if (v instanceof Map) {
+          const out = [];
+          for (const [k, x] of v.entries()) {
+            out.push([await ser(k), await ser(x)]);
+          }
+          return { __t: "Map", v: out };
+        }
+        if (v instanceof Set) {
+          const out = [];
+          for (const x of v.values()) out.push(await ser(x));
+          return { __t: "Set", v: out };
+        }
+        if (Array.isArray(v)) {
+          const out = [];
+          for (const x of v) out.push(await ser(x));
+          return out;
+        }
+        if (t === "object") {
+          const out = {};
+          for (const k of Object.keys(v)) out[k] = await ser(v[k]);
+          return out;
+        }
+        return { __t: "Unsupported", v: String(v) };
+      }
+      function reqP(req) {
+        return new Promise((res, rej) => {
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+      }
+      function openDB(name) {
+        return new Promise((res, rej) => {
+          const req = indexedDB.open(name);
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+          req.onblocked = () => rej(new Error("blocked"));
+        });
+      }
+
+      const dbs = [];
+      for (const name of names) {
+        try {
+          const db = await openDB(name);
+          const info = { name, version: db.version, stores: [] };
+          for (const sName of [...db.objectStoreNames]) {
+            try {
+              const tx = db.transaction(sName, "readonly");
+              const os = tx.objectStore(sName);
+              const storeInfo = {
+                name: sName,
+                keyPath: os.keyPath,
+                autoIncrement: os.autoIncrement,
+                indexes: [...os.indexNames].map((ixName) => {
+                  const ix = os.index(ixName);
+                  return {
+                    name: ixName,
+                    keyPath: ix.keyPath,
+                    unique: ix.unique,
+                    multiEntry: ix.multiEntry,
+                  };
+                }),
+                records: [],
+              };
+              const [keys, vals] = await Promise.all([
+                reqP(os.getAllKeys()),
+                reqP(os.getAll()),
+              ]);
+              for (let i = 0; i < vals.length; i++) {
+                storeInfo.records.push({
+                  k: await ser(keys[i]),
+                  v: await ser(vals[i]),
+                });
+              }
+              info.stores.push(storeInfo);
+            } catch (e) {
+              info.stores.push({
+                name: sName,
+                error: String((e && e.message) || e),
+              });
+            }
+          }
+          db.close();
+          dbs.push(info);
+        } catch (e) {
+          dbs.push({ name, error: String((e && e.message) || e) });
+        }
+      }
+      return dbs;
+    },
+    [dbNames],
+  );
+}
+
+/* Reads request->response entries for the named caches. Response
+   bodies are base64'd; opaque / unreadable responses are marked and
+   skipped on restore. */
+async function captureCacheData(tab, cacheNames) {
+  if (!chrome.scripting) {
+    return { _error: "scripting API not available" };
+  }
+  return executeScript(
+    tab.id,
+    async (names) => {
+      function u8ToB64(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        const CH = 0x8000;
+        for (let i = 0; i < bytes.length; i += CH) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+        }
+        return btoa(bin);
+      }
+      if (typeof caches === "undefined") {
+        return { _error: "Cache API not available on this page" };
+      }
+      const out = [];
+      for (const name of names) {
+        try {
+          const cache = await caches.open(name);
+          const info = { name, entries: [] };
+          const reqs = await cache.keys();
+          for (const req of reqs) {
+            try {
+              const res = await cache.match(req);
+              if (!res || res.type === "opaque" || res.status === 0) {
+                info.entries.push({ url: req.url, opaque: true });
+                continue;
+              }
+              info.entries.push({
+                url: req.url,
+                method: req.method,
+                status: res.status,
+                statusText: res.statusText,
+                headers: [...res.headers.entries()],
+                body: u8ToB64(await res.arrayBuffer()),
+              });
+            } catch (_) {
+              info.entries.push({ url: req.url, opaque: true });
+            }
+          }
+          out.push(info);
+        } catch (e) {
+          out.push({ name, error: String((e && e.message) || e) });
+        }
+      }
+      return out;
+    },
+    [cacheNames],
+  );
+}
+
+/* Restores captured databases. Recreates missing object stores and
+   indexes via a version bump; existing stores keep their schema and
+   get records written in. Returns per-record success/fail counts. */
+async function injectIDB(tab, dbs) {
+  if (!chrome.scripting) {
+    return {
+      idbRecords: 0,
+      idbFailed: 0,
+      _error: "scripting API not available",
+    };
+  }
+  return executeScript(
+    tab.id,
+    async (dbList) => {
+      function b64ToU8(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+      function deser(v) {
+        if (v === null || typeof v !== "object") return v;
+        if (Array.isArray(v)) return v.map(deser);
+        if (v.__t) {
+          switch (v.__t) {
+            case "undef":
+              return undefined;
+            case "BigInt":
+              return BigInt(v.v);
+            case "Date":
+              return new Date(v.v);
+            case "RegExp":
+              return new RegExp(v.v[0], v.v[1]);
+            case "ArrayBuffer":
+              return b64ToU8(v.v).buffer;
+            case "Blob":
+              return new Blob([b64ToU8(v.v)], { type: v.type || "" });
+            case "Map":
+              return new Map(v.v.map(([k, x]) => [deser(k), deser(x)]));
+            case "Set":
+              return new Set(v.v.map(deser));
+            case "Unsupported":
+              return v.v;
+            default: {
+              const buf = b64ToU8(v.v).buffer;
+              if (v.__t === "DataView") return new DataView(buf);
+              const Ctor = self[v.__t];
+              if (typeof Ctor === "function" && Ctor.BYTES_PER_ELEMENT) {
+                return new Ctor(buf);
+              }
+              return v.v;
+            }
+          }
+        }
+        const out = {};
+        for (const k of Object.keys(v)) out[k] = deser(v[k]);
+        return out;
+      }
+      function openReq(req) {
+        return new Promise((res, rej) => {
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+          req.onblocked = () =>
+            rej(new Error("blocked — close other tabs using this database"));
+        });
+      }
+
+      const counts = { idbRecords: 0, idbFailed: 0 };
+      const errors = [];
+      for (const d of dbList) {
+        if (!d || d.error || !Array.isArray(d.stores)) continue;
+        try {
+          /* Phase 1: open (auto-creates an empty v1 DB if missing),
+             then bump the version to create any missing stores. */
+          let db = await openReq(indexedDB.open(d.name));
+          const have = new Set([...db.objectStoreNames]);
+          const missing = d.stores.filter(
+            (s) => !s.error && !have.has(s.name),
+          );
+          if (missing.length > 0) {
+            const targetVersion = db.version + 1;
+            db.close();
+            const req = indexedDB.open(d.name, targetVersion);
+            req.onupgradeneeded = () => {
+              const udb = req.result;
+              for (const s of d.stores) {
+                if (s.error || udb.objectStoreNames.contains(s.name)) {
+                  continue;
+                }
+                try {
+                  const opts = { autoIncrement: !!s.autoIncrement };
+                  if (s.keyPath !== null && s.keyPath !== undefined) {
+                    opts.keyPath = s.keyPath;
+                  }
+                  const os = udb.createObjectStore(s.name, opts);
+                  for (const ix of s.indexes || []) {
+                    try {
+                      os.createIndex(ix.name, ix.keyPath, {
+                        unique: !!ix.unique,
+                        multiEntry: !!ix.multiEntry,
+                      });
+                    } catch (_) {}
+                  }
+                } catch (_) {}
+              }
+            };
+            db = await openReq(req);
+          }
+
+          /* Phase 2: write records per store. preventDefault on
+             request errors keeps the transaction alive. */
+          for (const s of d.stores) {
+            if (s.error || !Array.isArray(s.records)) continue;
+            if (!db.objectStoreNames.contains(s.name)) {
+              counts.idbFailed += s.records.length;
+              continue;
+            }
+            const tx = db.transaction(s.name, "readwrite");
+            const os = tx.objectStore(s.name);
+            const inline = os.keyPath != null;
+            for (const r of s.records) {
+              try {
+                const val = deser(r.v);
+                const kreq = inline
+                  ? os.put(val)
+                  : os.put(val, deser(r.k));
+                kreq.onsuccess = () => {
+                  counts.idbRecords++;
+                };
+                kreq.onerror = (ev) => {
+                  counts.idbFailed++;
+                  ev.preventDefault();
+                };
+              } catch (_) {
+                counts.idbFailed++;
+              }
+            }
+            await new Promise((res) => {
+              tx.oncomplete = res;
+              tx.onabort = res;
+              tx.onerror = res;
+            });
+          }
+          db.close();
+        } catch (e) {
+          errors.push(`${d.name}: ${(e && e.message) || e}`);
+        }
+      }
+      if (errors.length) counts._error = errors.join("; ");
+      return counts;
+    },
+    [dbs],
+  );
+}
+
+/* Restores captured cache entries via cache.put. Opaque entries and
+   entries whose Response can't be reconstructed are counted failed. */
+async function injectCaches(tab, cachesData) {
+  if (!chrome.scripting) {
+    return {
+      csEntries: 0,
+      csFailed: 0,
+      _error: "scripting API not available",
+    };
+  }
+  return executeScript(
+    tab.id,
+    async (cacheList) => {
+      function b64ToU8(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+      const counts = { csEntries: 0, csFailed: 0 };
+      if (typeof caches === "undefined") {
+        counts._error = "Cache API not available on this page";
+        return counts;
+      }
+      for (const c of cacheList) {
+        if (!c || c.error) continue;
+        try {
+          const cache = await caches.open(c.name);
+          for (const e of c.entries || []) {
+            if (!e || e.opaque) continue;
+            try {
+              const res = new Response(b64ToU8(e.body).buffer, {
+                status: e.status,
+                statusText: e.statusText || "",
+                headers: e.headers,
+              });
+              await cache.put(e.url, res);
+              counts.csEntries++;
+            } catch (_) {
+              counts.csFailed++;
+            }
+          }
+        } catch (_) {
+          counts.csFailed += (c.entries || []).filter(
+            (e) => e && !e.opaque,
+          ).length;
+        }
+      }
+      return counts;
+    },
+    [cachesData],
+  );
+}
+
 /* Invalidate caches when tab navigates */
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.url) {
@@ -689,15 +1224,21 @@ async function gatherSelectedData(tab) {
   const ckKey = `selectedCookies_${domain}`;
   const lsKey = `selectedLS_${domain}`;
   const ssKey = `selectedSS_${domain}`;
-  const result = await getStorage([ckKey, lsKey, ssKey]);
+  const idbKey = `selectedIDB_${domain}`;
+  const csKey = `selectedCaches_${domain}`;
+  const result = await getStorage([ckKey, lsKey, ssKey, idbKey, csKey]);
   const selectedCookies = Array.isArray(result[ckKey]) ? result[ckKey] : [];
   const selectedLS = Array.isArray(result[lsKey]) ? result[lsKey] : [];
   const selectedSS = Array.isArray(result[ssKey]) ? result[ssKey] : [];
+  const selectedIDB = Array.isArray(result[idbKey]) ? result[idbKey] : [];
+  const selectedCaches = Array.isArray(result[csKey]) ? result[csKey] : [];
 
   if (
     selectedCookies.length === 0 &&
     selectedLS.length === 0 &&
-    selectedSS.length === 0
+    selectedSS.length === 0 &&
+    selectedIDB.length === 0 &&
+    selectedCaches.length === 0
   ) {
     return {
       error:
@@ -750,14 +1291,54 @@ async function gatherSelectedData(tab) {
     }
   }
 
+  /* IndexedDB + Cache Storage — full record reads happen only here,
+     on explicit copy/share. Failures degrade to a warning; they never
+     discard data already gathered. */
+  let capturedIDB = [];
+  let capturedCaches = [];
+  if (selectedIDB.length > 0) {
+    const idbResult = await captureIDBData(tab, selectedIDB);
+    if (idbResult._error) {
+      storageError = storageError
+        ? `${storageError}\n${friendlyScriptError(idbResult._error)}`
+        : friendlyScriptError(idbResult._error);
+    } else {
+      capturedIDB = idbResult;
+      const bad = idbResult.filter((d) => d.error).length;
+      if (bad > 0) {
+        storageError = storageError
+          ? `${storageError}\n${bad} IndexedDB database${bad > 1 ? "s" : ""} could not be read`
+          : `${bad} IndexedDB database${bad > 1 ? "s" : ""} could not be read`;
+      }
+    }
+  }
+  if (selectedCaches.length > 0) {
+    const csResult = await captureCacheData(tab, selectedCaches);
+    if (csResult._error) {
+      storageError = storageError
+        ? `${storageError}\n${friendlyScriptError(csResult._error)}`
+        : friendlyScriptError(csResult._error);
+    } else {
+      capturedCaches = csResult;
+      const bad = csResult.filter((c) => c.error).length;
+      if (bad > 0) {
+        storageError = storageError
+          ? `${storageError}\n${bad} cache${bad > 1 ? "s" : ""} could not be read`
+          : `${bad} cache${bad > 1 ? "s" : ""} could not be read`;
+      }
+    }
+  }
+
   const ck = matched.length;
   const lk = Object.keys(filteredLS).length;
   const sk = Object.keys(filteredSS).length;
+  const ik = capturedIDB.filter((d) => !d.error).length;
+  const nk = capturedCaches.filter((c) => !c.error).length;
 
-  if (ck === 0 && lk === 0 && sk === 0) {
+  if (ck === 0 && lk === 0 && sk === 0 && ik === 0 && nk === 0) {
     return {
       error: storageError
-        ? `No matching cookies found, and ${storageError}`
+        ? `No matching data found, and ${storageError}`
         : "No matching data found on this site. Check your selection.",
     };
   }
@@ -767,8 +1348,10 @@ async function gatherSelectedData(tab) {
       cookies: matched,
       localStorage: filteredLS,
       sessionStorage: filteredSS,
+      indexedDB: capturedIDB,
+      cacheStorage: capturedCaches,
     },
-    counts: { ck, lk, sk },
+    counts: { ck, lk, sk, idb: ik, cs: nk },
     storageError,
   };
 }
@@ -795,10 +1378,33 @@ async function applyDataToSite(tab, data) {
      keeps cookie-only pastes working on script-restricted pages. */
   const lsData = data.localStorage || {};
   const ssData = data.sessionStorage || {};
+  const idbData = (Array.isArray(data.indexedDB) ? data.indexedDB : []).filter(
+    (d) => d && !d.error,
+  );
+  const csData = (
+    Array.isArray(data.cacheStorage) ? data.cacheStorage : []
+  ).filter((c) => c && !c.error);
   let counts = { lsCount: 0, ssCount: 0 };
   if (Object.keys(lsData).length > 0 || Object.keys(ssData).length > 0) {
     counts = await injectStorage(tab, lsData, ssData);
   }
+
+  let idbCounts = { idbRecords: 0, idbFailed: 0 };
+  let csCounts = { csEntries: 0, csFailed: 0 };
+  if (idbData.length > 0) idbCounts = await injectIDB(tab, idbData);
+  if (csData.length > 0) csCounts = await injectCaches(tab, csData);
+
+  const errs = [counts._error, idbCounts._error, csCounts._error].filter(
+    Boolean,
+  );
+  counts = {
+    ...counts,
+    idbRecords: idbCounts.idbRecords || 0,
+    idbFailed: idbCounts.idbFailed || 0,
+    csEntries: csCounts.csEntries || 0,
+    csFailed: csCounts.csFailed || 0,
+  };
+  if (errs.length) counts._error = errs.join("\n");
 
   return {
     cookieDone,
@@ -1179,40 +1785,299 @@ function renderSkeleton(container) {
   }
 }
 
-async function refreshStorageLists() {
-  const tab = await getCurrentTab();
-  if (!tab || !tab.id) {
-    lsList.innerHTML =
-      '<div class="settings-empty">Could not detect the active tab.</div>';
-    ssList.innerHTML =
-      '<div class="settings-empty">Could not detect the active tab.</div>';
+/* ============================================================
+   INDEXEDDB / CACHE SELECTOR LISTS
+   Selection stores names per domain (selectedIDB_ / selectedCaches_).
+   Rows show metadata captured by captureStorage — never record data.
+   ============================================================ */
+function makeSelectRow({ title, meta, selected, onToggle, onCopy, onDelete }) {
+  const row = document.createElement("div");
+  row.className = "cookie-toggle";
+
+  const nameWrap = document.createElement("div");
+  nameWrap.className = "cookie-name-wrap";
+  const nameEl = document.createElement("span");
+  nameEl.className = "cookie-name";
+  nameEl.textContent = title;
+  nameWrap.appendChild(nameEl);
+  if (meta) {
+    const metaEl = document.createElement("span");
+    metaEl.className = "cookie-meta";
+    metaEl.textContent = meta;
+    nameWrap.appendChild(metaEl);
+  }
+
+  const actionsWrap = document.createElement("div");
+  actionsWrap.className = "cookie-actions";
+
+  if (onCopy) {
+    const copyIconBtn = document.createElement("button");
+    copyIconBtn.className = "row-icon";
+    copyIconBtn.type = "button";
+    copyIconBtn.title = `Copy ${title}`;
+    copyIconBtn.setAttribute("aria-label", `Copy ${title}`);
+    copyIconBtn.innerHTML = COPY_ICON_SVG;
+    copyIconBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      Promise.resolve(onCopy())
+        .then(() => {
+          showStatus(`Copied ${title}`, "success");
+          copyIconBtn.classList.add("copied");
+          copyIconBtn.innerHTML = CHECK_ICON_SVG;
+          setTimeout(() => {
+            copyIconBtn.classList.remove("copied");
+            copyIconBtn.innerHTML = COPY_ICON_SVG;
+          }, 1200);
+        })
+        .catch((err) =>
+          showStatus(err && err.message ? err.message : "Copy failed.", "error"),
+        );
+    });
+    actionsWrap.appendChild(copyIconBtn);
+  }
+
+  const deleteIconBtn = document.createElement("button");
+  deleteIconBtn.className = "row-icon delete";
+  deleteIconBtn.type = "button";
+  deleteIconBtn.title = `Delete ${title}`;
+  deleteIconBtn.setAttribute("aria-label", `Delete ${title}`);
+  deleteIconBtn.innerHTML = TRASH_ICON_SVG;
+  deleteIconBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    armConfirm(deleteIconBtn, onDelete);
+  });
+  actionsWrap.appendChild(deleteIconBtn);
+
+  const switchLabel = document.createElement("label");
+  switchLabel.className = "switch";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = selected;
+  input.setAttribute("aria-label", `Select ${title}`);
+  input.addEventListener("change", () => onToggle(input.checked));
+  const slider = document.createElement("span");
+  slider.className = "slider";
+  switchLabel.appendChild(input);
+  switchLabel.appendChild(slider);
+  actionsWrap.appendChild(switchLabel);
+
+  row.appendChild(nameWrap);
+  row.appendChild(actionsWrap);
+  return row;
+}
+
+function renderNameList({ container, rows, selected, type, emptyMsg }) {
+  container.innerHTML = "";
+  if (rows.length === 0) {
+    container.innerHTML = `<div class="settings-empty">${emptyMsg}</div>`;
     return;
   }
 
-  renderSkeleton(lsList);
-  renderSkeleton(ssList);
+  const checkboxes = [];
+  const selectAllBar = document.createElement("div");
+  selectAllBar.className = "select-all-bar";
+  const selectAllBtn = document.createElement("button");
+  selectAllBtn.className = "btn btn-small btn-secondary select-all-btn";
+  selectAllBtn.type = "button";
+
+  function updateSelectAllLabel() {
+    const allChecked =
+      checkboxes.length > 0 && checkboxes.every((cb) => cb.checked);
+    selectAllBtn.textContent = allChecked ? "Deselect all" : "Select all";
+  }
+
+  selectAllBtn.addEventListener("click", () => {
+    const allChecked = checkboxes.every((cb) => cb.checked);
+    const newState = !allChecked;
+    checkboxes.forEach((cb) => (cb.checked = newState));
+    saveSelectedStorage(type, newState ? rows.map((r) => r.title) : []);
+    updateSelectAllLabel();
+  });
+  selectAllBar.appendChild(selectAllBtn);
+  container.appendChild(selectAllBar);
+
+  const fragment = document.createDocumentFragment();
+  rows.forEach((r) => {
+    let inputRef = null;
+    const row = makeSelectRow({
+      title: r.title,
+      meta: r.meta,
+      selected: selected.includes(r.title),
+      onToggle: (checked) => {
+        loadSelectedStorage(type).then((current) => {
+          const updated = checked
+            ? [...new Set([...current, r.title])]
+            : current.filter((n) => n !== r.title);
+          saveSelectedStorage(type, updated);
+        });
+      },
+      onCopy: r.onCopy,
+      onDelete: r.onDelete,
+    });
+    inputRef = row.querySelector('input[type="checkbox"]');
+    if (inputRef) checkboxes.push(inputRef);
+    fragment.appendChild(row);
+  });
+  container.appendChild(fragment);
+  updateSelectAllLabel();
+}
+
+function renderIDBList(container, dbs, selected, idbUnsupported) {
+  if (idbUnsupported) {
+    container.innerHTML =
+      '<div class="settings-empty">This browser can\'t enumerate IndexedDB databases.</div>';
+    return;
+  }
+  const rows = (dbs || []).map((d) => {
+    const storeCount = (d.stores || []).length;
+    const recCount = (d.stores || []).reduce(
+      (n, s) => n + (s.count > 0 ? s.count : 0),
+      0,
+    );
+    const meta = d.stores
+      ? `v${d.version} · ${storeCount} store${storeCount !== 1 ? "s" : ""} · ${recCount} record${recCount !== 1 ? "s" : ""}`
+      : "unreadable";
+    return {
+      title: d.name,
+      meta,
+      onCopy: async () => {
+        const tab = await getCurrentTab();
+        const data = await captureIDBData(tab, [d.name]);
+        if (data._error) throw new Error(friendlyScriptError(data._error));
+        await copyToClipboard(JSON.stringify(data[0] || {}, null, 2));
+      },
+      onDelete: async () => {
+        const tab = await getCurrentTab();
+        if (!tab || !tab.id) return;
+        const res = await executeScript(tab.id, (dbName) => {
+          return new Promise((resolve) => {
+            const req = indexedDB.deleteDatabase(dbName);
+            req.onsuccess = () => resolve({ ok: true });
+            req.onblocked = () =>
+              resolve({
+                _error:
+                  "Delete blocked — close other tabs using this database, then retry.",
+              });
+            req.onerror = () =>
+              resolve({ _error: String((req.error && req.error.message) || "delete failed") });
+          });
+        }, [d.name]);
+        if (res && res._error) {
+          showStatus(res._error, "error");
+          return;
+        }
+        invalidateStorageCache();
+        loadSelectedStorage("IDB").then((current) =>
+          saveSelectedStorage(
+            "IDB",
+            current.filter((n) => n !== d.name),
+          ),
+        );
+        showStatus(`Deleted database ${d.name}`, "success");
+        refreshStorageLists();
+      },
+    };
+  });
+  renderNameList({
+    container,
+    rows,
+    selected,
+    type: "IDB",
+    emptyMsg: "No IndexedDB databases on this site.",
+  });
+}
+
+function renderCacheList(container, caches, selected) {
+  const rows = (caches || []).map((c) => {
+    const meta =
+      c.count >= 0
+        ? `${c.count} entr${c.count !== 1 ? "ies" : "y"}`
+        : "unreadable";
+    return {
+      title: c.name,
+      meta,
+      onCopy: async () => {
+        const tab = await getCurrentTab();
+        const res = await executeScript(tab.id, async (cName) => {
+          if (typeof caches === "undefined") return { _error: "no Cache API" };
+          try {
+            const cache = await caches.open(cName);
+            const reqs = await cache.keys();
+            return reqs.map((r) => r.url).join("\n");
+          } catch (e) {
+            return { _error: String((e && e.message) || e) };
+          }
+        }, [c.name]);
+        if (res && res._error) throw new Error(res._error);
+        if (!res) throw new Error("Cache is empty");
+        await copyToClipboard(res);
+      },
+      onDelete: async () => {
+        const tab = await getCurrentTab();
+        if (!tab || !tab.id) return;
+        const res = await executeScript(tab.id, async (cName) => {
+          if (typeof caches === "undefined") return { _error: "no Cache API" };
+          try {
+            const ok = await caches.delete(cName);
+            return ok ? { ok: true } : { _error: "cache not found" };
+          } catch (e) {
+            return { _error: String((e && e.message) || e) };
+          }
+        }, [c.name]);
+        if (res && res._error) {
+          showStatus(res._error, "error");
+          return;
+        }
+        invalidateStorageCache();
+        loadSelectedStorage("Caches").then((current) =>
+          saveSelectedStorage(
+            "Caches",
+            current.filter((n) => n !== c.name),
+          ),
+        );
+        showStatus(`Deleted cache ${c.name}`, "success");
+        refreshStorageLists();
+      },
+    };
+  });
+  renderNameList({
+    container,
+    rows,
+    selected,
+    type: "Caches",
+    emptyMsg: "No Cache Storage entries on this site.",
+  });
+}
+
+async function refreshStorageLists() {
+  const tab = await getCurrentTab();
+  const allLists = [lsList, ssList, idbList, cacheList];
+  const fillAll = (msg) => {
+    allLists.forEach((c) => {
+      if (!c) return;
+      const el = document.createElement("div");
+      el.className = "settings-empty";
+      el.textContent = msg;
+      c.innerHTML = "";
+      c.appendChild(el);
+    });
+  };
+
+  if (!tab || !tab.id) {
+    fillAll("Could not detect the active tab.");
+    return;
+  }
+
+  allLists.forEach((c) => c && renderSkeleton(c));
 
   if (!chrome.scripting) {
-    lsList.innerHTML =
-      '<div class="settings-empty">Storage inspection isn’t supported in this browser.</div>';
-    ssList.innerHTML =
-      '<div class="settings-empty">Storage inspection isn’t supported in this browser.</div>';
+    fillAll("Storage inspection isn’t supported in this browser.");
     return;
   }
 
   const storage = await captureStorage(tab);
   if (storage._error) {
-    const friendly = friendlyScriptError(storage._error);
-    const lsEmpty = document.createElement("div");
-    lsEmpty.className = "settings-empty";
-    lsEmpty.textContent = friendly;
-    lsList.innerHTML = "";
-    lsList.appendChild(lsEmpty);
-    const ssEmpty = document.createElement("div");
-    ssEmpty.className = "settings-empty";
-    ssEmpty.textContent = friendly;
-    ssList.innerHTML = "";
-    ssList.appendChild(ssEmpty);
+    fillAll(friendlyScriptError(storage._error));
     return;
   }
 
@@ -1222,11 +2087,23 @@ async function refreshStorageLists() {
   const domain = getDomainFromUrl(tab.url);
   const lsKey = `selectedLS_${domain}`;
   const ssKey = `selectedSS_${domain}`;
-  const sel = await getStorage([lsKey, ssKey]);
+  const idbKey = `selectedIDB_${domain}`;
+  const csKey = `selectedCaches_${domain}`;
+  const sel = await getStorage([lsKey, ssKey, idbKey, csKey]);
   const selLS = Array.isArray(sel[lsKey]) ? sel[lsKey] : [];
   const selSS = Array.isArray(sel[ssKey]) ? sel[ssKey] : [];
+  const selIDB = Array.isArray(sel[idbKey]) ? sel[idbKey] : [];
+  const selCS = Array.isArray(sel[csKey]) ? sel[csKey] : [];
   renderStorageList(lsList, "LS", lsData, selLS);
   renderStorageList(ssList, "SS", ssData, selSS);
+  if (idbList)
+    renderIDBList(
+      idbList,
+      storage.indexedDB,
+      selIDB,
+      storage.idbUnsupported,
+    );
+  if (cacheList) renderCacheList(cacheList, storage.cacheStorage, selCS);
 }
 
 /* ============================================================
@@ -1312,6 +2189,22 @@ function buildClipboardText(data) {
   Object.entries(data.sessionStorage || {}).forEach(([k, v]) =>
     lines.push(`sessionStorage:${k}=${v}`),
   );
+  (data.indexedDB || []).forEach((d) => {
+    if (!d) return;
+    if (d.error) {
+      lines.push(`indexedDB:${d.name} [unreadable]`);
+      return;
+    }
+    (d.stores || []).forEach((s) =>
+      lines.push(
+        `indexedDB:${d.name}.${s.name} (${(s.records || []).length} records)`,
+      ),
+    );
+  });
+  (data.cacheStorage || []).forEach((c) => {
+    if (!c) return;
+    lines.push(`cache:${c.name} (${(c.entries || []).length} entries)`);
+  });
   return lines.join("\n");
 }
 
@@ -1359,7 +2252,13 @@ copyBtn.addEventListener("click", () =>
         )
       : false;
 
-    const summary = summarizeCounts(counts.ck, counts.lk, counts.sk);
+    const summary = summarizeCounts(
+      counts.ck,
+      counts.lk,
+      counts.sk,
+      counts.idb,
+      counts.cs,
+    );
     let msg = clipOk
       ? `Copied to clipboard + snapshot saved: ${summary}`
       : `Snapshot saved (clipboard copy failed): ${summary}`;
@@ -1378,11 +2277,15 @@ pasteBtn.addEventListener("click", () =>
     const storedCookies = normalizeCookies(storedData.cookies);
     const storedLS = storedData.localStorage || {};
     const storedSS = storedData.sessionStorage || {};
+    const storedIDB = storedData.indexedDB || [];
+    const storedCS = storedData.cacheStorage || [];
 
     if (
       storedCookies.length === 0 &&
       Object.keys(storedLS).length === 0 &&
-      Object.keys(storedSS).length === 0
+      Object.keys(storedSS).length === 0 &&
+      storedIDB.length === 0 &&
+      storedCS.length === 0
     ) {
       showStatus("No stored data found. Copy from a site first.", "error");
       return;
@@ -1398,6 +2301,8 @@ pasteBtn.addEventListener("click", () =>
       cookies: storedCookies,
       localStorage: storedLS,
       sessionStorage: storedSS,
+      indexedDB: storedIDB,
+      cacheStorage: storedCS,
     });
     const parts = [];
     if (storedCookies.length > 0)
@@ -1408,6 +2313,10 @@ pasteBtn.addEventListener("click", () =>
       parts.push(`${outcome.counts.lsCount} localStorage`);
     if (outcome.counts.ssCount > 0)
       parts.push(`${outcome.counts.ssCount} sessionStorage`);
+    if (outcome.counts.idbRecords > 0)
+      parts.push(`${outcome.counts.idbRecords} IndexedDB records`);
+    if (outcome.counts.csEntries > 0)
+      parts.push(`${outcome.counts.csEntries} cache entries`);
 
     if (outcome.counts._error) {
       showStatus(
@@ -1464,6 +2373,158 @@ function buildStorageCards(data, meta) {
   return container;
 }
 
+/* Readable one-line preview of a tagged-serialized IDB value/key —
+   used only for display in the stored-data view. */
+function previewSer(v, depth = 0) {
+  if (v === null) return "null";
+  if (typeof v !== "object") {
+    const s = JSON.stringify(v);
+    return s && s.length > 120 ? s.slice(0, 120) + "…" : s;
+  }
+  if (Array.isArray(v)) {
+    if (v.length === 0) return "[]";
+    return `[${v
+      .slice(0, 3)
+      .map((x) => previewSer(x, depth + 1))
+      .join(", ")}${v.length > 3 ? ", …" : ""}]`;
+  }
+  if (v.__t) {
+    const bytes = Math.round(((v.v || "").length * 3) / 4);
+    switch (v.__t) {
+      case "Date":
+        return new Date(v.v).toLocaleString();
+      case "ArrayBuffer":
+        return `[ArrayBuffer ${formatBytes(bytes)}]`;
+      case "Blob":
+        return `[Blob ${formatBytes(bytes)}${v.type ? " " + v.type : ""}]`;
+      case "Map":
+        return `Map(${v.v.length} entries)`;
+      case "Set":
+        return `Set(${v.v.length} items)`;
+      case "RegExp":
+        return `/${v.v[0]}/${v.v[1]}`;
+      case "BigInt":
+        return v.v + "n";
+      case "undef":
+        return "undefined";
+      case "Unsupported":
+        return `[unsupported: ${String(v.v).slice(0, 60)}]`;
+      default:
+        if (
+          /Array$/.test(v.__t) ||
+          v.__t === "DataView" ||
+          v.__t === "SharedArrayBuffer"
+        ) {
+          return `[${v.__t} ${formatBytes(bytes)}]`;
+        }
+        return `[${v.__t}]`;
+    }
+  }
+  const keys = Object.keys(v);
+  if (keys.length === 0) return "{}";
+  return `{${keys
+    .slice(0, 4)
+    .map((k) => `${k}: ${previewSer(v[k], depth + 1)}`)
+    .join(", ")}${keys.length > 4 ? ", …" : ""}}`;
+}
+
+function makeStoredCard(name, meta, value) {
+  const card = document.createElement("div");
+  card.className = "stored-card";
+  const nameEl = document.createElement("div");
+  nameEl.className = "stored-card-name";
+  nameEl.textContent = name;
+  card.appendChild(nameEl);
+  if (meta) {
+    const metaEl = document.createElement("div");
+    metaEl.className = "stored-card-meta";
+    metaEl.textContent = meta;
+    card.appendChild(metaEl);
+  }
+  const valueEl = document.createElement("div");
+  valueEl.className = "stored-card-value";
+  valueEl.textContent = value;
+  card.appendChild(valueEl);
+  return card;
+}
+
+function buildIDBCards(dbs) {
+  const container = document.createElement("div");
+  container.className = "token-value";
+  const list = (dbs || []).filter(Boolean);
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "storage-subempty";
+    empty.textContent = "No IndexedDB data stored";
+    container.appendChild(empty);
+    return container;
+  }
+  const fragment = document.createDocumentFragment();
+  list.forEach((d) => {
+    if (d.error) {
+      fragment.appendChild(
+        makeStoredCard(d.name, "database", `unreadable: ${d.error}`),
+      );
+      return;
+    }
+    (d.stores || []).forEach((s) => {
+      const recs = s.records || [];
+      const kp =
+        s.keyPath === null || s.keyPath === undefined
+          ? "out-of-line keys"
+          : `keyPath ${JSON.stringify(s.keyPath)}`;
+      const meta = `${recs.length} record${recs.length !== 1 ? "s" : ""} · ${kp}${s.autoIncrement ? " · autoIncrement" : ""}`;
+      const value = s.error
+        ? `unreadable: ${s.error}`
+        : recs.length === 0
+          ? "(empty store)"
+          : recs
+              .slice(0, 5)
+              .map((r) => `${previewSer(r.k)}: ${previewSer(r.v)}`)
+              .join("\n") +
+            (recs.length > 5 ? `\n… +${recs.length - 5} more` : "");
+      fragment.appendChild(
+        makeStoredCard(`${d.name} › ${s.name}`, meta, value),
+      );
+    });
+  });
+  container.appendChild(fragment);
+  return container;
+}
+
+function buildCacheCards(caches) {
+  const container = document.createElement("div");
+  container.className = "token-value";
+  const list = (caches || []).filter(Boolean);
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "storage-subempty";
+    empty.textContent = "No Cache Storage data stored";
+    container.appendChild(empty);
+    return container;
+  }
+  const fragment = document.createDocumentFragment();
+  list.forEach((c) => {
+    if (c.error) {
+      fragment.appendChild(
+        makeStoredCard(c.name, "cache", `unreadable: ${c.error}`),
+      );
+      return;
+    }
+    (c.entries || []).forEach((e) => {
+      const meta = e.opaque
+        ? `${c.name} · opaque`
+        : `${c.name} · ${e.status} ${e.statusText || ""}`.trimEnd();
+      const value = e.opaque
+        ? "[opaque — captured but not restorable]"
+        : formatBytes(Math.round(((e.body || "").length * 3) / 4));
+      fragment.appendChild(makeStoredCard(e.url, meta, value));
+    });
+  });
+  container.appendChild(fragment);
+  return container;
+}
+
 viewBtn.addEventListener("click", async () => {
   if (tokenBox.classList.contains("show")) {
     hideTokenBox();
@@ -1478,11 +2539,15 @@ viewBtn.addEventListener("click", async () => {
   const cookieDescs = normalizeCookies(storedData.cookies);
   const lsData = storedData.localStorage || {};
   const ssData = storedData.sessionStorage || {};
+  const idbData = storedData.indexedDB || [];
+  const csData = storedData.cacheStorage || [];
   const ck = cookieDescs.length;
   const lk = Object.keys(lsData).length;
   const sk = Object.keys(ssData).length;
+  const ik = idbData.length;
+  const nk = csData.length;
 
-  if (ck === 0 && lk === 0 && sk === 0) {
+  if (ck === 0 && lk === 0 && sk === 0 && ik === 0 && nk === 0) {
     showStatus("No stored data found. Copy from a site first.", "info");
     return;
   }
@@ -1513,6 +2578,8 @@ viewBtn.addEventListener("click", async () => {
     { name: "cookies", label: `Cookies (${ck})`, content: buildStorageCards(cookieMapForView, cookieMeta) },
     { name: "local", label: `Local (${lk})`, content: buildStorageCards(lsData) },
     { name: "session", label: `Session (${sk})`, content: buildStorageCards(ssData) },
+    { name: "indexeddb", label: `IndexedDB (${ik})`, content: buildIDBCards(idbData) },
+    { name: "cache", label: `Cache (${nk})`, content: buildCacheCards(csData) },
   ];
 
   const tabEls = [];
@@ -1687,6 +2754,8 @@ async function decodeShareable(text) {
     cookies: data.cookies || {},
     localStorage: data.localStorage || {},
     sessionStorage: data.sessionStorage || {},
+    indexedDB: Array.isArray(data.indexedDB) ? data.indexedDB : [],
+    cacheStorage: Array.isArray(data.cacheStorage) ? data.cacheStorage : [],
   };
 }
 
@@ -1724,7 +2793,7 @@ copyShareableBtn.addEventListener("click", () =>
         ? `${(shareable.size / 1000).toFixed(1)}K chars`
         : `${shareable.size} chars`;
     const prefix = shareable.text.startsWith("TH1G:") ? " (gzipped)" : "";
-    let msg = `Shareable copied (${summarizeCounts(counts.ck, counts.lk, counts.sk)}) — ${sizeStr}${prefix}`;
+    let msg = `Shareable copied (${summarizeCounts(counts.ck, counts.lk, counts.sk, counts.idb, counts.cs)}) — ${sizeStr}${prefix}`;
     if (storageError) msg += `\n${storageError}`;
     showStatus(msg, storageError ? "warning" : "success");
   }),
@@ -1762,13 +2831,18 @@ feedApplyBtn.addEventListener("click", () =>
     const ck = storedCookies.length;
     const lk = Object.keys(data.localStorage).length;
     const sk = Object.keys(data.sessionStorage).length;
+    const ik = (data.indexedDB || []).length;
+    const nk = (data.cacheStorage || []).length;
 
-    if (ck === 0 && lk === 0 && sk === 0) {
+    if (ck === 0 && lk === 0 && sk === 0 && ik === 0 && nk === 0) {
       showStatus("Shared data is empty.", "error");
       return;
     }
 
-    showStatus(`Decoded: ${summarizeCounts(ck, lk, sk)}. Applying…`, "info");
+    showStatus(
+      `Decoded: ${summarizeCounts(ck, lk, sk, ik, nk)}. Applying…`,
+      "info",
+    );
 
     try {
       await setStorage({ storedData: data, storedCookies: cookieMap(storedCookies) });
@@ -1789,6 +2863,8 @@ feedApplyBtn.addEventListener("click", () =>
       cookies: storedCookies,
       localStorage: data.localStorage,
       sessionStorage: data.sessionStorage,
+      indexedDB: data.indexedDB,
+      cacheStorage: data.cacheStorage,
     });
     const parts = [];
     if (ck > 0)
@@ -1799,6 +2875,10 @@ feedApplyBtn.addEventListener("click", () =>
       parts.push(`${outcome.counts.lsCount} localStorage`);
     if (outcome.counts.ssCount > 0)
       parts.push(`${outcome.counts.ssCount} sessionStorage`);
+    if (outcome.counts.idbRecords > 0)
+      parts.push(`${outcome.counts.idbRecords} IndexedDB records`);
+    if (outcome.counts.csEntries > 0)
+      parts.push(`${outcome.counts.csEntries} cache entries`);
 
     if (outcome.counts._error) {
       showStatus(
@@ -1899,6 +2979,95 @@ clearSessionBtn.addEventListener("click", () =>
   }),
 );
 
+clearIdbBtn.addEventListener("click", () =>
+  withBusy(clearIdbBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const origin = getOriginFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Clear IndexedDB?",
+      message: `This permanently deletes every IndexedDB database for ${host}. Any stored auth or offline data will be gone.`,
+      confirmLabel: "Clear IndexedDB",
+    });
+    if (!ok) return;
+    const result = await removeBrowsingData([origin], { indexedDB: true });
+    invalidateStorageCache();
+    if (result._error) {
+      showStatus(`IndexedDB clear failed: ${result._error}`, "error");
+    } else {
+      showStatus("Cleared IndexedDB", "success");
+      refreshStorageLists();
+    }
+  }),
+);
+
+clearCachesBtn.addEventListener("click", () =>
+  withBusy(clearCachesBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.id) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Clear Cache Storage?",
+      message: `This permanently deletes every Cache Storage entry for ${host}. Offline-cached assets will be re-fetched.`,
+      confirmLabel: "Clear caches",
+    });
+    if (!ok) return;
+    const result = await executeScript(tab.id, async () => {
+      if (typeof caches === "undefined") {
+        return { _error: "Cache API not available" };
+      }
+      const names = await caches.keys();
+      await Promise.all(names.map((n) => caches.delete(n)));
+      return names.length;
+    });
+    invalidateStorageCache();
+    if (result._error) {
+      showStatus(friendlyScriptError(result._error), "error");
+    } else {
+      showStatus(
+        `Cleared ${result} cache${result !== 1 ? "s" : ""}`,
+        "success",
+      );
+      refreshStorageLists();
+    }
+  }),
+);
+
+clearSwBtn.addEventListener("click", () =>
+  withBusy(clearSwBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.url) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const host = getDomainFromUrl(tab.url);
+    const origin = getOriginFromUrl(tab.url);
+    const ok = await confirmDialog({
+      title: "Kill service workers?",
+      message: `This unregisters every service worker for ${host}. The page may need a reload to pick up network changes.`,
+      confirmLabel: "Kill workers",
+    });
+    if (!ok) return;
+    const result = await removeBrowsingData([origin], {
+      serviceWorkers: true,
+    });
+    invalidateStorageCache();
+    if (result._error) {
+      showStatus(`Service worker removal failed: ${result._error}`, "error");
+    } else {
+      showStatus("Service workers unregistered", "success");
+      refreshStorageLists();
+    }
+  }),
+);
+
 nukeBtn.addEventListener("click", () =>
   withBusy(nukeBtn, async () => {
     const tab = await getCurrentTab();
@@ -1907,9 +3076,10 @@ nukeBtn.addEventListener("click", () =>
       return;
     }
     const host = getDomainFromUrl(tab.url);
+    const origin = getOriginFromUrl(tab.url);
     const ok = await confirmDialog({
       title: "Nuke all site data?",
-      message: `This permanently deletes every cookie, localStorage item and sessionStorage item for ${host}. You will be logged out. This cannot be undone.`,
+      message: `This permanently deletes every cookie, localStorage, sessionStorage, IndexedDB database, cache entry and service worker for ${host}. You will be logged out. This cannot be undone.`,
       confirmLabel: "Nuke everything",
     });
     if (!ok) return;
@@ -1923,15 +3093,35 @@ nukeBtn.addEventListener("click", () =>
       }),
     );
 
-    const result = await executeScript(tab.id, () => {
+    /* Script-side wipe: LS/SS plus Cache Storage (per-origin
+       browsingData can't remove cacheStorage, but caches.delete
+       isn't subject to the blocked-database problem). */
+    const result = await executeScript(tab.id, async () => {
       localStorage.clear();
       sessionStorage.clear();
+      if (typeof caches !== "undefined") {
+        const names = await caches.keys();
+        await Promise.all(names.map((n) => caches.delete(n)));
+      }
     });
+
+    /* Browser-level wipe: works even while other tabs hold the
+       databases/workers open. */
+    const bdResult = origin
+      ? await removeBrowsingData([origin], {
+          indexedDB: true,
+          serviceWorkers: true,
+        })
+      : { _error: "no origin" };
+
     invalidateStorageCache();
 
-    if (result._error) {
+    const errs = [result._error, bdResult._error].filter(Boolean);
+    if (errs.length > 0) {
       showStatus(
-        `Cookies cleared, but ${friendlyScriptError(result._error)}`,
+        `Nuke partially complete — ${errs
+          .map((e) => friendlyScriptError(e))
+          .join(" ")}`,
         "warning",
       );
     } else {
@@ -1959,7 +3149,9 @@ function profileCounts(profile) {
   const cookies = profileCookies(profile);
   const lk = Object.keys(profile.localStorage || {}).length;
   const sk = Object.keys(profile.sessionStorage || {}).length;
-  return { ck: cookies.length, lk, sk };
+  const ik = (profile.indexedDB || []).length;
+  const nk = (profile.cacheStorage || []).length;
+  return { ck: cookies.length, lk, sk, ik, nk };
 }
 
 function normalizeProfile(profile) {
@@ -1967,6 +3159,10 @@ function normalizeProfile(profile) {
     cookies: profileCookies(profile),
     localStorage: profile.localStorage || {},
     sessionStorage: profile.sessionStorage || {},
+    indexedDB: Array.isArray(profile.indexedDB) ? profile.indexedDB : [],
+    cacheStorage: Array.isArray(profile.cacheStorage)
+      ? profile.cacheStorage
+      : [],
   };
 }
 
@@ -1985,7 +3181,7 @@ async function renderProfiles() {
   const fragment = document.createDocumentFragment();
   names.forEach((name) => {
     const data = normalizeProfile(profiles[name]);
-    const { ck, lk, sk } = profileCounts(profiles[name]);
+    const { ck, lk, sk, ik, nk } = profileCounts(profiles[name]);
 
     const item = document.createElement("div");
     item.className = "profile-item";
@@ -1998,7 +3194,7 @@ async function renderProfiles() {
     nameEl.textContent = name;
     const countsEl = document.createElement("span");
     countsEl.className = "profile-item-counts";
-    countsEl.textContent = summarizeCounts(ck, lk, sk);
+    countsEl.textContent = summarizeCounts(ck, lk, sk, ik, nk);
     nameEl.appendChild(countsEl);
 
     const actions = document.createElement("div");
@@ -2034,6 +3230,16 @@ async function renderProfiles() {
           li.textContent = `session: ${k}`;
           ul.appendChild(li);
         });
+        (data.indexedDB || []).forEach((d) => {
+          const li = document.createElement("li");
+          li.textContent = `indexedDB: ${d.name}`;
+          ul.appendChild(li);
+        });
+        (data.cacheStorage || []).forEach((c) => {
+          const li = document.createElement("li");
+          li.textContent = `cache: ${c.name}`;
+          ul.appendChild(li);
+        });
         if (ul.children.length === 0) {
           const li = document.createElement("li");
           li.textContent = "Empty profile";
@@ -2061,6 +3267,10 @@ async function renderProfiles() {
           parts.push(`${outcome.counts.lsCount} localStorage`);
         if (outcome.counts.ssCount > 0)
           parts.push(`${outcome.counts.ssCount} sessionStorage`);
+        if (outcome.counts.idbRecords > 0)
+          parts.push(`${outcome.counts.idbRecords} IndexedDB records`);
+        if (outcome.counts.csEntries > 0)
+          parts.push(`${outcome.counts.csEntries} cache entries`);
         const failed =
           outcome.cookieFailed > 0 || outcome.counts._error;
         let msg = `Loaded profile "${name}" (${parts.join(", ") || "nothing"})`;
@@ -2078,7 +3288,7 @@ async function renderProfiles() {
     delBtn.addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: `Delete profile "${name}"?`,
-        message: `This permanently deletes the saved snapshot (${summarizeCounts(ck, lk, sk)}). This cannot be undone.`,
+        message: `This permanently deletes the saved snapshot (${summarizeCounts(ck, lk, sk, ik, nk)}). This cannot be undone.`,
         confirmLabel: "Delete profile",
       });
       if (!ok) return;
@@ -2120,7 +3330,9 @@ saveProfileBtn.addEventListener("click", () =>
     const ck = storedCookies.length;
     const lk = Object.keys(storedData.localStorage || {}).length;
     const sk = Object.keys(storedData.sessionStorage || {}).length;
-    if (ck === 0 && lk === 0 && sk === 0) {
+    const ik = (storedData.indexedDB || []).length;
+    const nk = (storedData.cacheStorage || []).length;
+    if (ck === 0 && lk === 0 && sk === 0 && ik === 0 && nk === 0) {
       showStatus("No stored data. Copy from a site first.", "error");
       return;
     }
@@ -2141,7 +3353,7 @@ saveProfileBtn.addEventListener("click", () =>
       return;
     }
     showStatus(
-      `Saved profile "${name}" (${summarizeCounts(ck, lk, sk)})`,
+      `Saved profile "${name}" (${summarizeCounts(ck, lk, sk, ik, nk)})`,
       "success",
     );
     profileNameInput.value = "";
@@ -2459,4 +3671,5 @@ document.addEventListener("keydown", (e) => {
 /* ============================================================
    INIT
    ============================================================ */
+getStorage(["theme"]).then((r) => applyTheme(r.theme));
 updateSelectionSummary();

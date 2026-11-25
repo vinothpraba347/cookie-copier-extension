@@ -3,7 +3,7 @@
   "name": "TokenHop",
   "version": "1.2",
   "description": "Hop cookies & access tokens between sites — copy, paste, manage, and debug with one click.",
-  "permissions": ["cookies", "storage", "scripting"],
+  "permissions": ["cookies", "storage", "scripting", "browsingData"],
   "host_permissions": ["<all_urls>"],
   "icons": {
     "16": "icon128.png",

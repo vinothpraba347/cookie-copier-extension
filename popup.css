@@ -49,6 +49,48 @@
   --font-mono: "SF Mono", "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
+/* ---------- Light theme ---------- */
+body[data-theme="light"] {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f6;
+  --surface-inset: #f3f5f9;
+  --border: #dbe0e8;
+  --border-strong: #c2c9d6;
+
+  --text: #232936;
+  --text-heading: #12161f;
+  --text-muted: #5d6675;
+  --text-faint: #8b93a3;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.35);
+  --accent-contrast: #ffffff;
+
+  --success: #0d9668;
+  --success-bg: rgba(13, 150, 104, 0.1);
+  --success-border: rgba(13, 150, 104, 0.35);
+  --warning: #b45309;
+  --warning-bg: rgba(180, 83, 9, 0.09);
+  --warning-border: rgba(180, 83, 9, 0.35);
+  --error: #dc2626;
+  --error-bg: rgba(220, 38, 38, 0.08);
+  --error-border: rgba(220, 38, 38, 0.35);
+
+  --shadow-soft: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 8px 32px rgba(15, 23, 42, 0.18);
+}
+
+/* Secondary-button spinner track is a fixed light tint — invisible
+   on light surfaces, so dim it instead. */
+body[data-theme="light"] .btn-secondary.is-loading::after,
+body[data-theme="light"] .btn-danger-ghost.is-loading::after {
+  border-color: rgba(15, 23, 42, 0.15);
+  border-top-color: var(--text);
+}
+
 body {
   width: 340px;
   max-height: 580px;
@@ -726,6 +768,11 @@ textarea.text-input {
   min-height: 36px;
   font-size: 11.5px;
   padding: 8px 6px;
+}
+
+/* Nuke All spans the full width below the six per-type clears. */
+#nukeBtn {
+  grid-column: 1 / -1;
 }
 
 /* ---------- Warning note ---------- */
