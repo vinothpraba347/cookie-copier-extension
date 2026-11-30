@@ -265,6 +265,18 @@
       >
         Profiles
       </button>
+      <button
+        type="button"
+        class="tab"
+        data-tab="mocks"
+        role="tab"
+        id="tab-mocks"
+        aria-selected="false"
+        aria-controls="panel-mocks"
+        tabindex="-1"
+      >
+        Mocks
+      </button>
     </nav>
 
     <!-- Tab 1: Cookies -->
@@ -564,6 +576,152 @@
       </div>
       <div class="section-label">Saved profiles</div>
       <div class="profile-list" id="profileList"></div>
+    </section>
+
+    <!-- Tab 5: Mocks -->
+    <section
+      class="tab-panel"
+      id="panel-mocks"
+      role="tabpanel"
+      aria-labelledby="tab-mocks"
+      tabindex="0"
+    >
+      <div class="section-label">API response overrides</div>
+      <p class="hint-text block-hint">
+        Rules fake <code>fetch</code>/<code>XHR</code> responses for
+        <strong id="mockDomain">this site</strong>. Reload the page once
+        after enabling so early requests are caught.
+      </p>
+      <div class="cookie-toggle mock-master-row">
+        <span
+          >Mocking enabled
+          <span class="cookie-meta" id="mockCount"></span
+        ></span>
+        <label class="switch">
+          <input type="checkbox" id="mockEnabledToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="mock-list" id="mockList"></div>
+      <button
+        class="btn btn-secondary btn-block"
+        id="mockAddBtn"
+        type="button"
+      >
+        + Add rule
+      </button>
+      <div class="mock-form" id="mockForm" hidden>
+        <div class="section-label" id="mockFormTitle">New rule</div>
+
+        <div class="mock-field">
+          <label for="mkUrl">URL match</label>
+          <div class="mock-match-row">
+            <select
+              class="select-input"
+              id="mkMatchType"
+              aria-label="Match type"
+            >
+              <option value="contains">Contains</option>
+              <option value="wildcard">Wildcard *</option>
+              <option value="regex">Regex</option>
+            </select>
+            <input
+              type="text"
+              class="text-input"
+              id="mkUrl"
+              placeholder="e.g. /api/items"
+            />
+          </div>
+          <div class="mock-hint hint-text" id="mkMatchHint"></div>
+        </div>
+
+        <div class="mock-field">
+          <label for="mkFetchUrl"
+            >Fill from real response <span class="label-opt">— optional, GET only</span></label
+          >
+          <div class="mock-fetch-row">
+            <input
+              type="text"
+              class="text-input"
+              id="mkFetchUrl"
+              placeholder="Full request URL"
+            />
+            <button
+              class="btn btn-secondary btn-small"
+              id="mkFetchBtn"
+              type="button"
+            >
+              Fetch
+            </button>
+          </div>
+        </div>
+
+        <div class="mock-form-grid">
+          <div class="mock-field">
+            <label for="mkMethod">Method</label>
+            <select class="select-input" id="mkMethod">
+              <option value="ANY">ANY</option>
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+              <option value="DELETE">DELETE</option>
+              <option value="HEAD">HEAD</option>
+            </select>
+          </div>
+          <div class="mock-field">
+            <label for="mkStatus">Status</label>
+            <input
+              type="number"
+              class="text-input"
+              id="mkStatus"
+              min="200"
+              max="599"
+              value="200"
+            />
+          </div>
+          <div class="mock-field">
+            <label for="mkDelay">Delay (ms)</label>
+            <input
+              type="number"
+              class="text-input"
+              id="mkDelay"
+              min="0"
+              value="0"
+            />
+          </div>
+        </div>
+
+        <div class="mock-field">
+          <label for="mkHeaders">Response headers</label>
+          <textarea
+            class="text-input"
+            id="mkHeaders"
+            rows="2"
+            placeholder="content-type: application/json"
+          ></textarea>
+        </div>
+
+        <div class="mock-field">
+          <label for="mkBody">Response body</label>
+          <textarea
+            class="text-input"
+            id="mkBody"
+            rows="5"
+            placeholder='{"key": "value"}'
+          ></textarea>
+          <div class="mock-hint hint-text" id="mkBodyHint"></div>
+        </div>
+
+        <div class="action-row">
+          <button class="btn btn-primary btn-small" id="mkSave" type="button">
+            Save rule
+          </button>
+          <button class="btn btn-secondary btn-small" id="mkCancel" type="button">
+            Cancel
+          </button>
+        </div>
+      </div>
     </section>
 
 

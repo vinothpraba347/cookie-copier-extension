@@ -31,6 +31,14 @@ A Chrome extension for developers and QA teams to move auth tokens, localStorage
 - See item counts and **Preview** contents before loading.
 - Load / Delete with confirmation; overwrite prompts when a name is reused.
 
+### Mocks
+
+- **API Response Override** -- fake `fetch`/`XMLHttpRequest` responses per site. Add rules with a URL match — **Contains** (substring), **Wildcard** (`*` = anything, e.g. `/api/items/*/details`) or **Regex** (e.g. `/api/items/[^/]+/details`) — plus method, status code, headers, response body and optional delay.
+- **Fill from real response** -- paste a request URL, hit Fetch, and TokenHop calls it in-page (bypassing your mocks) to auto-fill status/headers/body — just edit what you need. GET endpoints only.
+- Rules show color-coded status pills (2xx/3xx/4xx/5xx) + method chips; a live JSON-validity hint on the body.
+- Rules persist per-domain, toggle individually or via the master switch, and are mirrored into the page's `localStorage` — a `document_start` MAIN-world agent (`mock-agent.js`) reads them on every intercepted call, so edits apply instantly and survive navigation.
+- Reload the page once after first enabling so early requests are caught. WebSockets and worker-internal fetches are not intercepted.
+
 ## Design
 
 TokenHop uses a single, mild professional design system defined entirely in `popup.css` — a neutral palette with one indigo accent, in **dark** (default) and **light** themes. Toggle via the moon/sun button in the header (before the Select-data button); the choice is persisted. No decorative layers.
@@ -86,6 +94,7 @@ manifest.json      -- Extension config + CSP
 popup.html         -- UI structure (ARIA-accessible)
 popup.css          -- Design system + all styling
 popup.js           -- All logic (async/await, modular sections)
+mock-agent.js      -- MAIN-world fetch/XHR interceptor for Mocks
 icon128.png        -- Extension icon
 README.md          -- This file
 ```

@@ -48,6 +48,27 @@ const profileNameInput = $("profileNameInput");
 const saveProfileBtn = $("saveProfileBtn");
 const profileList = $("profileList");
 
+const mockEnabledToggle = $("mockEnabledToggle");
+const mockCount = $("mockCount");
+const mockList = $("mockList");
+const mockAddBtn = $("mockAddBtn");
+const mockForm = $("mockForm");
+const mockFormTitle = $("mockFormTitle");
+const mockDomain = $("mockDomain");
+const mkUrl = $("mkUrl");
+const mkMatchType = $("mkMatchType");
+const mkMatchHint = $("mkMatchHint");
+const mkFetchUrl = $("mkFetchUrl");
+const mkFetchBtn = $("mkFetchBtn");
+const mkMethod = $("mkMethod");
+const mkStatus = $("mkStatus");
+const mkDelay = $("mkDelay");
+const mkHeaders = $("mkHeaders");
+const mkBody = $("mkBody");
+const mkBodyHint = $("mkBodyHint");
+const mkSave = $("mkSave");
+const mkCancel = $("mkCancel");
+
 const sessionContent = $("sessionContent");
 const selectionSummary = $("selectionSummary");
 const openSettingsBtn = $("openSettingsBtn");
@@ -568,6 +589,7 @@ initTabGroup(".tab", {
   onSwitch: (name) => {
     if (name === "session") renderSession();
     if (name === "profiles") renderProfiles();
+    if (name === "mocks") renderMocks();
     if (name !== "session" && sessionTimerInterval) {
       clearInterval(sessionTimerInterval);
       sessionTimerInterval = null;
@@ -676,6 +698,7 @@ async function captureStorage(tab) {
     const ls = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
+      if (k === "__thMocks") continue; // internal mock-agent config
       ls[k] = localStorage.getItem(k);
     }
     const ss = {};
@@ -3366,6 +3389,454 @@ profileNameInput.addEventListener("keydown", (e) => {
 });
 
 /* ============================================================
+   MOCKS TAB — API response overrides
+   Rules persist per-domain in chrome.storage (apiMocks_<domain>)
+   and are mirrored into the page's localStorage.__thMocks, where
+   the registered mock-agent.js (MAIN world, document_start) reads
+   them on every intercepted call — no re-injection needed.
+   ============================================================ */
+const MOCK_LS_KEY = "__thMocks";
+
+async function registerMockAgent() {
+  if (!chrome.scripting || !chrome.scripting.registerContentScripts) {
+    return;
+  }
+  const script = {
+    id: "th-mock-agent",
+    js: ["mock-agent.js"],
+    matches: ["http://*/*", "https://*/*"],
+    runAt: "document_start",
+    world: "MAIN",
+    persistAcrossSessions: true,
+  };
+  try {
+    await chrome.scripting.registerContentScripts([script]);
+  } catch (_) {
+    /* Already registered (older Chrome arg mismatch or dupe) —
+       reconcile via update. */
+    try {
+      await chrome.scripting.updateContentScripts([script]);
+    } catch (_) {}
+  }
+}
+
+function mockKey(domain) {
+  return `apiMocks_${domain}`;
+}
+
+async function loadMockConfig() {
+  const domain = await getCurrentDomain();
+  if (!domain) return { domain: null, enabled: false, rules: [] };
+  const result = await getStorage([mockKey(domain)]);
+  const cfg = result[mockKey(domain)] || {};
+  return {
+    domain,
+    enabled: cfg.enabled === true,
+    rules: Array.isArray(cfg.rules) ? cfg.rules : [],
+  };
+}
+
+/* Mirror config into the page's localStorage. The MAIN-world agent
+   re-reads it on every call, so toggling/editing takes effect
+   immediately — no re-injection, survives navigation. */
+async function syncMocksToPage(tab, cfg) {
+  if (!tab || !tab.id || !chrome.scripting) return;
+  const payload =
+    cfg && cfg.enabled && cfg.rules.length > 0
+      ? { enabled: true, rules: cfg.rules }
+      : null;
+  /* Race a timeout — a hung/busy renderer can hold the injection
+     callback forever, which used to freeze delete/toggle actions. */
+  await Promise.race([
+    executeScript(
+      tab.id,
+      (key, data) => {
+        try {
+          if (data) localStorage.setItem(key, JSON.stringify(data));
+          else localStorage.removeItem(key);
+        } catch (_) {}
+      },
+      [MOCK_LS_KEY, payload],
+    ),
+    new Promise((r) => setTimeout(r, 5000)),
+  ]);
+}
+
+async function saveMockConfig(cfg) {
+  await setStorage({
+    [mockKey(cfg.domain)]: { enabled: cfg.enabled, rules: cfg.rules },
+  });
+  /* Page mirror is best-effort — never block the UI on it. */
+  getCurrentTab()
+    .then((tab) => syncMocksToPage(tab, cfg))
+    .catch(() => {});
+}
+
+let _editingMockId = null;
+
+const MATCH_HINTS = {
+  contains: {
+    placeholder: "e.g. /api/items",
+    hint: "Matches any URL containing this text",
+  },
+  wildcard: {
+    placeholder: "/api/items/*/details",
+    hint: "* matches any part — e.g. /api/items/*/details",
+  },
+  regex: {
+    placeholder: "/api/items/[^/]+/details",
+    hint: "Full regex — e.g. /api/items/[^/]+/details",
+  },
+};
+
+function updateUrlPlaceholder() {
+  const cfg = MATCH_HINTS[mkMatchType.value];
+  mkUrl.placeholder = cfg ? cfg.placeholder : "";
+  if (mkMatchHint) mkMatchHint.textContent = cfg ? cfg.hint : "";
+}
+
+async function suggestFetchUrl(rule) {
+  if (!rule || (rule.matchType && rule.matchType !== "contains")) return "";
+  const p = String(rule.urlMatch || "");
+  if (/^https?:\/\//i.test(p)) return p;
+  if (!p.startsWith("/") || p.includes("*") || p.includes("[")) return "";
+  const tab = await getCurrentTab();
+  try {
+    return new URL(tab.url).origin + p;
+  } catch (_) {
+    return "";
+  }
+}
+
+function updateBodyHint() {
+  const text = mkBody.value.trim();
+  mkBodyHint.className = "mock-hint hint-text";
+  if (!text) {
+    mkBodyHint.textContent = "";
+    return;
+  }
+  try {
+    JSON.parse(text);
+    mkBodyHint.classList.add("ok");
+    mkBodyHint.textContent = "Valid JSON";
+  } catch (_) {
+    mkBodyHint.textContent = "Plain text — sent as-is";
+  }
+}
+
+async function openMockForm(rule) {
+  _editingMockId = rule ? rule.id : null;
+  mockFormTitle.textContent = rule ? "Edit rule" : "New rule";
+  let matchType = rule ? rule.matchType || "contains" : "contains";
+  let urlMatch = rule ? rule.urlMatch || "" : "";
+  /* Legacy /slashes/ patterns become explicit regex rules on edit. */
+  if (
+    !rule?.matchType &&
+    urlMatch.length > 2 &&
+    urlMatch.startsWith("/") &&
+    urlMatch.endsWith("/")
+  ) {
+    matchType = "regex";
+    urlMatch = urlMatch.slice(1, -1);
+  }
+  mkMatchType.value = matchType;
+  updateUrlPlaceholder();
+  mkUrl.value = urlMatch;
+  mkFetchUrl.value = await suggestFetchUrl(rule);
+  mkMethod.value = rule ? rule.method || "ANY" : "ANY";
+  mkStatus.value = rule ? rule.status || 200 : 200;
+  mkDelay.value = rule ? rule.delay || 0 : 0;
+  mkHeaders.value =
+    rule && rule.headers && Object.keys(rule.headers).length > 0
+      ? Object.entries(rule.headers)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join("\n")
+      : "content-type: application/json";
+  mkBody.value = rule ? rule.body ?? "" : "";
+  updateBodyHint();
+  mockForm.hidden = false;
+  mkUrl.focus();
+}
+
+function closeMockForm() {
+  mockForm.hidden = true;
+  _editingMockId = null;
+}
+
+function parseMockHeaders(text) {
+  const headers = {};
+  String(text || "")
+    .split("\n")
+    .forEach((line) => {
+      const i = line.indexOf(":");
+      if (i <= 0) return;
+      const k = line.slice(0, i).trim();
+      const v = line.slice(i + 1).trim();
+      if (k) headers[k] = v;
+    });
+  return headers;
+}
+
+function statusClass(status) {
+  const s = Math.floor((status || 200) / 100);
+  return `st-${Math.min(5, Math.max(2, s))}xx`;
+}
+
+async function renderMocks() {
+  const cfg = await loadMockConfig();
+  if (mockDomain) mockDomain.textContent = cfg.domain || "this site";
+  mockEnabledToggle.checked = cfg.enabled;
+
+  const total = cfg.rules.length;
+  const active = cfg.rules.filter((r) => r.enabled !== false).length;
+  mockCount.textContent =
+    total > 0 ? `· ${total} rule${total === 1 ? "" : "s"} · ${active} active` : "";
+
+  mockList.innerHTML = "";
+  if (!cfg.domain) {
+    mockList.innerHTML =
+      '<div class="settings-empty">Open a normal http(s) page to manage mocks.</div>';
+    mockEnabledToggle.disabled = true;
+    return;
+  }
+  mockEnabledToggle.disabled = false;
+
+  if (cfg.rules.length === 0) {
+    mockList.innerHTML =
+      '<div class="mock-empty">No mock rules yet.<br />Fake any API response — errors, delays, or data that doesn\'t exist yet.<br /><strong>+ Add rule</strong> to start.</div>';
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  cfg.rules.forEach((rule) => {
+    const row = document.createElement("div");
+    row.className =
+      "cookie-toggle" + (rule.enabled === false ? " mock-rule-off" : "");
+
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "cookie-name-wrap";
+    const nameEl = document.createElement("span");
+    nameEl.className = "cookie-name";
+    nameEl.textContent = rule.urlMatch;
+    nameEl.title = rule.urlMatch;
+    nameWrap.appendChild(nameEl);
+
+    const pills = document.createElement("div");
+    pills.className = "mock-pills";
+    if (rule.matchType && rule.matchType !== "contains") {
+      const mtypeChip = document.createElement("span");
+      mtypeChip.className = "mock-method mtype";
+      mtypeChip.textContent =
+        rule.matchType === "wildcard" ? "WILD" : "REGEX";
+      pills.appendChild(mtypeChip);
+    }
+    const methodChip = document.createElement("span");
+    methodChip.className = "mock-method";
+    methodChip.textContent = rule.method || "ANY";
+    pills.appendChild(methodChip);
+    const statusPill = document.createElement("span");
+    statusPill.className = `mock-status ${statusClass(rule.status)}`;
+    statusPill.textContent = rule.status || 200;
+    pills.appendChild(statusPill);
+    if (rule.delay > 0) {
+      const delayEl = document.createElement("span");
+      delayEl.className = "mock-delay";
+      delayEl.textContent = `${rule.delay}ms`;
+      pills.appendChild(delayEl);
+    }
+    nameWrap.appendChild(pills);
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "cookie-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "row-icon";
+    editBtn.type = "button";
+    editBtn.title = "Edit rule";
+    editBtn.setAttribute("aria-label", `Edit rule ${rule.urlMatch}`);
+    editBtn.innerHTML = EDIT_ICON_SVG;
+    editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMockForm(rule);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "row-icon delete";
+    delBtn.type = "button";
+    delBtn.title = "Delete rule";
+    delBtn.setAttribute("aria-label", `Delete rule ${rule.urlMatch}`);
+    delBtn.innerHTML = TRASH_ICON_SVG;
+    delBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        const c = await loadMockConfig();
+        c.rules = c.rules.filter((r) => r.id !== rule.id);
+        await saveMockConfig(c);
+        showStatus(`Deleted rule ${rule.urlMatch}`, "success");
+      } catch (err) {
+        showStatus((err && err.message) || "Delete failed", "error");
+      } finally {
+        renderMocks();
+      }
+    });
+
+    const switchLabel = document.createElement("label");
+    switchLabel.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = rule.enabled !== false;
+    input.setAttribute("aria-label", `Enable rule ${rule.urlMatch}`);
+    input.addEventListener("change", async () => {
+      const c = await loadMockConfig();
+      const r = c.rules.find((x) => x.id === rule.id);
+      if (r) {
+        r.enabled = input.checked;
+        await saveMockConfig(c);
+        renderMocks();
+      }
+    });
+    const slider = document.createElement("span");
+    slider.className = "slider";
+    switchLabel.appendChild(input);
+    switchLabel.appendChild(slider);
+
+    actionsWrap.appendChild(editBtn);
+    actionsWrap.appendChild(delBtn);
+    actionsWrap.appendChild(switchLabel);
+    row.appendChild(nameWrap);
+    row.appendChild(actionsWrap);
+    fragment.appendChild(row);
+  });
+  mockList.appendChild(fragment);
+}
+
+mockAddBtn.addEventListener("click", () => openMockForm(null));
+mkCancel.addEventListener("click", closeMockForm);
+mkSave.addEventListener("click", () =>
+  withBusy(mkSave, async () => {
+    const cfg = await loadMockConfig();
+    if (!cfg.domain) {
+      showStatus("No site detected.", "error");
+      return;
+    }
+    const urlMatch = mkUrl.value.trim();
+    if (!urlMatch) {
+      showStatus("Enter a URL match pattern.", "error");
+      return;
+    }
+    const rule = {
+      id: _editingMockId || "r" + Date.now().toString(36),
+      enabled: true,
+      urlMatch,
+      matchType: mkMatchType.value || "contains",
+      method: mkMethod.value || "ANY",
+      status: Math.min(599, Math.max(200, parseInt(mkStatus.value, 10) || 200)),
+      delay: Math.max(0, parseInt(mkDelay.value, 10) || 0),
+      headers: parseMockHeaders(mkHeaders.value),
+      body: mkBody.value,
+    };
+    if (_editingMockId) {
+      const i = cfg.rules.findIndex((r) => r.id === _editingMockId);
+      if (i >= 0) {
+        rule.enabled = cfg.rules[i].enabled !== false;
+        cfg.rules[i] = rule;
+      } else {
+        cfg.rules.push(rule);
+      }
+    } else {
+      cfg.rules.push(rule);
+    }
+    await saveMockConfig(cfg);
+    closeMockForm();
+    renderMocks();
+    showStatus(
+      cfg.enabled
+        ? "Mock rule saved"
+        : "Mock rule saved — enable mocking to activate",
+      "success",
+    );
+  }),
+);
+
+mockEnabledToggle.addEventListener("change", async () => {
+  const cfg = await loadMockConfig();
+  cfg.enabled = mockEnabledToggle.checked;
+  await saveMockConfig(cfg);
+  showStatus(
+    cfg.enabled
+      ? "Mocking enabled — reload the page once so early requests are caught"
+      : "Mocking disabled",
+    "info",
+  );
+});
+
+/* Fetch the real response in-page and auto-fill the form. The
+   injected func temporarily removes __thMocks so the request
+   bypasses the agent and hits the actual server, then restores it. */
+mkFetchBtn.addEventListener("click", () =>
+  withBusy(mkFetchBtn, async () => {
+    const url = mkFetchUrl.value.trim();
+    if (!url) {
+      showStatus("Enter the full request URL to fetch.", "error");
+      return;
+    }
+    const tab = await getCurrentTab();
+    const res = await executeScript(
+      tab.id,
+      async (key, target) => {
+        let saved = null;
+        try {
+          saved = localStorage.getItem(key);
+          localStorage.removeItem(key);
+        } catch (_) {}
+        try {
+          const r = await fetch(target, { credentials: "include" });
+          const headers = {};
+          r.headers.forEach((v, k) => {
+            headers[k] = v;
+          });
+          let body = await r.text();
+          let truncated = false;
+          if (body.length > 100000) {
+            body = body.slice(0, 100000);
+            truncated = true;
+          }
+          return { status: r.status, headers, body, truncated };
+        } catch (e) {
+          return { _error: String(e) };
+        } finally {
+          try {
+            if (saved != null) localStorage.setItem(key, saved);
+          } catch (_) {}
+        }
+      },
+      [MOCK_LS_KEY, url],
+    );
+    if (!res || res._error) {
+      showStatus(`Fetch failed: ${(res && res._error) || "no result"}`, "error");
+      return;
+    }
+    mkStatus.value = res.status;
+    mkHeaders.value = Object.entries(res.headers)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("\n");
+    try {
+      mkBody.value = JSON.stringify(JSON.parse(res.body), null, 2);
+    } catch (_) {
+      mkBody.value = res.body;
+    }
+    updateBodyHint();
+    showStatus(
+      `Captured ${res.status} response${res.truncated ? " (body truncated at 100KB)" : ""}`,
+      "success",
+    );
+  }),
+);
+
+mkBody.addEventListener("input", updateBodyHint);
+mkMatchType.addEventListener("change", updateUrlPlaceholder);
+
+/* ============================================================
    SESSION TAB — JWT Expiry Timer
    Detects bare JWT values AND JWTs nested one level inside
    JSON objects/arrays stored in local/sessionStorage.
@@ -3672,4 +4143,10 @@ document.addEventListener("keydown", (e) => {
    INIT
    ============================================================ */
 getStorage(["theme"]).then((r) => applyTheme(r.theme));
+registerMockAgent();
+/* Reconcile the page-local mock mirror with stored config —
+   covers nukes / local clears that wiped it since last visit. */
+loadMockConfig().then((cfg) => {
+  if (cfg.domain) getCurrentTab().then((tab) => syncMocksToPage(tab, cfg));
+});
 updateSelectionSummary();
