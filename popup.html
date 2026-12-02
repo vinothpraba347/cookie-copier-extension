@@ -633,18 +633,47 @@
             />
           </div>
           <div class="mock-hint hint-text" id="mkMatchHint"></div>
+          <div class="mock-smart" id="mkSmart">
+            <div class="mock-fetch-row">
+              <input
+                type="text"
+                class="text-input"
+                id="mkSmartUrl"
+                placeholder="Paste full URL → auto-build a pattern"
+                aria-label="Paste URL to build pattern"
+              />
+              <button
+                class="btn btn-secondary btn-small"
+                id="mkSmartBtn"
+                type="button"
+              >
+                Build
+              </button>
+            </div>
+            <div class="mock-segs" id="mkSegPicker" hidden></div>
+            <div class="mock-seg-actions" id="mkSegActions" hidden>
+              <button
+                class="btn btn-primary btn-small"
+                id="mkSegApply"
+                type="button"
+              >
+                Use this pattern
+              </button>
+              <span class="hint-text">click segments to toggle</span>
+            </div>
+          </div>
         </div>
 
         <div class="mock-field">
           <label for="mkFetchUrl"
-            >Fill from real response <span class="label-opt">— optional, GET only</span></label
+            >Fill from real response <span class="label-opt">— URL or curl command</span></label
           >
           <div class="mock-fetch-row">
             <input
               type="text"
               class="text-input"
               id="mkFetchUrl"
-              placeholder="Full request URL"
+              placeholder="Full URL or paste curl command"
             />
             <button
               class="btn btn-secondary btn-small"

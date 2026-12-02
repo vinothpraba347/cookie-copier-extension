@@ -887,6 +887,63 @@ textarea.text-input {
   resize: vertical;
 }
 
+.mock-smart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.mock-smart[hidden] {
+  display: none;
+}
+
+.mock-segs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+}
+
+.mock-segs[hidden],
+.mock-seg-actions[hidden] {
+  display: none;
+}
+
+.mock-seg {
+  padding: 2px 7px;
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+
+.mock-seg:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.mock-seg.wild {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.mock-seg-sep {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.mock-seg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .mock-hint.ok {
   color: var(--success);
 }
@@ -960,6 +1017,12 @@ textarea.text-input {
 .mock-rule-off .cookie-name {
   color: var(--text-faint);
   text-decoration: line-through;
+}
+
+/* Master switch off — dim the whole list so it's obvious
+   nothing is intercepting right now. */
+.mock-list.mock-off {
+  opacity: 0.4;
 }
 
 /* ---------- Warning note ---------- */

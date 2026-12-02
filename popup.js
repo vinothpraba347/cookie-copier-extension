@@ -58,6 +58,12 @@ const mockDomain = $("mockDomain");
 const mkUrl = $("mkUrl");
 const mkMatchType = $("mkMatchType");
 const mkMatchHint = $("mkMatchHint");
+const mkSmart = $("mkSmart");
+const mkSmartUrl = $("mkSmartUrl");
+const mkSmartBtn = $("mkSmartBtn");
+const mkSegPicker = $("mkSegPicker");
+const mkSegActions = $("mkSegActions");
+const mkSegApply = $("mkSegApply");
 const mkFetchUrl = $("mkFetchUrl");
 const mkFetchBtn = $("mkFetchBtn");
 const mkMethod = $("mkMethod");
@@ -3439,10 +3445,15 @@ async function loadMockConfig() {
 /* Mirror config into the page's localStorage. The MAIN-world agent
    re-reads it on every call, so toggling/editing takes effect
    immediately — no re-injection, survives navigation. */
-async function syncMocksToPage(tab, cfg) {
-  if (!tab || !tab.id || !chrome.scripting) return;
+/* Reads the STORED config at sync time — callers can pass a stale
+   cfg and the latest saved state still wins (kills init-vs-toggle
+   write races where an old enabled:true payload landed last). */
+async function syncMocksToPage(tab, domain) {
+  if (!tab || !tab.id || !chrome.scripting || !domain) return;
+  const result = await getStorage([mockKey(domain)]);
+  const cfg = result[mockKey(domain)] || {};
   const payload =
-    cfg && cfg.enabled && cfg.rules.length > 0
+    cfg.enabled === true && Array.isArray(cfg.rules) && cfg.rules.length > 0
       ? { enabled: true, rules: cfg.rules }
       : null;
   /* Race a timeout — a hung/busy renderer can hold the injection
@@ -3468,7 +3479,7 @@ async function saveMockConfig(cfg) {
   });
   /* Page mirror is best-effort — never block the UI on it. */
   getCurrentTab()
-    .then((tab) => syncMocksToPage(tab, cfg))
+    .then((tab) => syncMocksToPage(tab, cfg.domain))
     .catch(() => {});
 }
 
@@ -3493,7 +3504,106 @@ function updateUrlPlaceholder() {
   const cfg = MATCH_HINTS[mkMatchType.value];
   mkUrl.placeholder = cfg ? cfg.placeholder : "";
   if (mkMatchHint) mkMatchHint.textContent = cfg ? cfg.hint : "";
+  /* Contains can't express wildcards — hide the builder there. */
+  if (mkSmart) mkSmart.hidden = mkMatchType.value === "contains";
 }
+
+/* Segments that look like IDs/keys → pre-marked as wildcards.
+   Heuristic: contains a digit, or is a long hex/uuid-like token. */
+function isDynamicSegment(seg) {
+  if (/\d/.test(seg)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f-]{8,}$/i.test(seg)) return true;
+  if (seg.length > 20) return true;
+  return false;
+}
+
+/* Smarter tokens: keep the stable prefix of an ID-like segment.
+   REF-6136 → REF-* (wildcard) or REF-\d+ (regex); pure digits
+   → \d+; uuid → hex class; anything else → * / [^/]+. */
+function segmentToken(text, matchType) {
+  const tailDigits = text.match(/^(.*?)(\d+)$/);
+  if (matchType === "regex") {
+    if (/^\d+$/.test(text)) return "\\d+";
+    if (
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        text,
+      )
+    ) {
+      return "[0-9a-fA-F-]+";
+    }
+    if (tailDigits && tailDigits[1]) {
+      return tailDigits[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+";
+    }
+    return "[^/]+";
+  }
+  if (tailDigits && tailDigits[1]) return `${tailDigits[1]}*`;
+  return "*";
+}
+
+let _segState = [];
+
+function renderSegPicker() {
+  mkSegPicker.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  _segState.forEach((seg, i) => {
+    if (i > 0) {
+      const sep = document.createElement("span");
+      sep.className = "mock-seg-sep";
+      sep.textContent = "/";
+      frag.appendChild(sep);
+    }
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "mock-seg" + (seg.wild ? " wild" : "");
+    chip.textContent = seg.wild
+      ? segmentToken(seg.text, mkMatchType.value)
+      : seg.text;
+    chip.title = seg.wild
+      ? "Dynamic — click to make literal"
+      : "Literal — click to make dynamic";
+    chip.addEventListener("click", () => {
+      seg.wild = !seg.wild;
+      renderSegPicker();
+    });
+    frag.appendChild(chip);
+  });
+  mkSegPicker.appendChild(frag);
+}
+
+mkSmartBtn.addEventListener("click", () => {
+  const raw = mkSmartUrl.value.trim();
+  let pathname;
+  try {
+    pathname = new URL(raw).pathname;
+  } catch (_) {
+    showStatus("Paste a full http(s) URL.", "error");
+    return;
+  }
+  const segs = pathname.split("/").filter(Boolean);
+  if (segs.length === 0) {
+    showStatus("That URL has no path to pattern-match.", "error");
+    return;
+  }
+  _segState = segs.map((text) => ({ text, wild: isDynamicSegment(text) }));
+  renderSegPicker();
+  mkSegPicker.hidden = false;
+  mkSegActions.hidden = false;
+});
+
+mkSegApply.addEventListener("click", () => {
+  if (_segState.length === 0) return;
+  /* Emit per-segment tokens for the active match type. */
+  mkUrl.value =
+    "/" +
+    _segState
+      .map((s) => (s.wild ? segmentToken(s.text, mkMatchType.value) : s.text))
+      .join("/");
+  if (mkMatchType.value === "contains") mkMatchType.value = "wildcard";
+  updateUrlPlaceholder();
+  mkSegPicker.hidden = true;
+  mkSegActions.hidden = true;
+  showStatus("Pattern built — adjust segments anytime by rebuilding.", "success");
+});
 
 async function suggestFetchUrl(rule) {
   if (!rule || (rule.matchType && rule.matchType !== "contains")) return "";
@@ -3554,6 +3664,10 @@ async function openMockForm(rule) {
       : "content-type: application/json";
   mkBody.value = rule ? rule.body ?? "" : "";
   updateBodyHint();
+  mkSmartUrl.value = "";
+  mkSegPicker.hidden = true;
+  mkSegActions.hidden = true;
+  _segState = [];
   mockForm.hidden = false;
   mkUrl.focus();
 }
@@ -3600,6 +3714,7 @@ async function renderMocks() {
     return;
   }
   mockEnabledToggle.disabled = false;
+  mockList.classList.toggle("mock-off", !cfg.enabled);
 
   if (cfg.rules.length === 0) {
     mockList.innerHTML =
@@ -3762,6 +3877,7 @@ mockEnabledToggle.addEventListener("change", async () => {
   const cfg = await loadMockConfig();
   cfg.enabled = mockEnabledToggle.checked;
   await saveMockConfig(cfg);
+  renderMocks();
   showStatus(
     cfg.enabled
       ? "Mocking enabled — reload the page once so early requests are caught"
@@ -3770,27 +3886,60 @@ mockEnabledToggle.addEventListener("change", async () => {
   );
 });
 
+/* Accepts a plain URL or a pasted curl command —
+   extracts url/method/-H headers/--data body. */
+function parseCurl(input) {
+  const s = String(input || "").trim();
+  if (!/^curl\b/i.test(s)) return { url: s, method: "GET" };
+  const tokens = s.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  const out = { url: "", method: "GET", headers: {}, body: undefined };
+  const unquote = (t) => String(t || "").replace(/^['"]|['"]$/g, "");
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === "-X" || t === "--request") {
+      out.method = unquote(tokens[++i]).toUpperCase();
+    } else if (t === "-H" || t === "--header") {
+      const h = unquote(tokens[++i]);
+      const ci = h.indexOf(":");
+      if (ci > 0) out.headers[h.slice(0, ci).trim()] = h.slice(ci + 1).trim();
+    } else if (/^--?data/.test(t) || t === "-d" || t === "-F") {
+      out.body = unquote(tokens[++i]);
+      if (out.method === "GET") out.method = "POST";
+    } else if (t === "--url") {
+      out.url = unquote(tokens[++i]);
+    } else if (/^https?:\/\//i.test(unquote(t))) {
+      out.url = unquote(t);
+    }
+  }
+  return out;
+}
+
 /* Fetch the real response in-page and auto-fill the form. The
    injected func temporarily removes __thMocks so the request
    bypasses the agent and hits the actual server, then restores it. */
 mkFetchBtn.addEventListener("click", () =>
   withBusy(mkFetchBtn, async () => {
-    const url = mkFetchUrl.value.trim();
-    if (!url) {
-      showStatus("Enter the full request URL to fetch.", "error");
+    const parsed = parseCurl(mkFetchUrl.value);
+    if (!parsed.url) {
+      showStatus("Enter a URL or paste a curl command.", "error");
       return;
     }
     const tab = await getCurrentTab();
     const res = await executeScript(
       tab.id,
-      async (key, target) => {
+      async (key, target, opts) => {
         let saved = null;
         try {
           saved = localStorage.getItem(key);
           localStorage.removeItem(key);
         } catch (_) {}
         try {
-          const r = await fetch(target, { credentials: "include" });
+          const init = { credentials: "include", method: opts.method || "GET" };
+          if (opts.headers && Object.keys(opts.headers).length) {
+            init.headers = opts.headers;
+          }
+          if (opts.body != null) init.body = opts.body;
+          const r = await fetch(target, init);
           const headers = {};
           r.headers.forEach((v, k) => {
             headers[k] = v;
@@ -3810,11 +3959,17 @@ mkFetchBtn.addEventListener("click", () =>
           } catch (_) {}
         }
       },
-      [MOCK_LS_KEY, url],
+      [MOCK_LS_KEY, parsed.url, parsed],
     );
     if (!res || res._error) {
       showStatus(`Fetch failed: ${(res && res._error) || "no result"}`, "error");
       return;
+    }
+    if (
+      parsed.method &&
+      Array.from(mkMethod.options).some((o) => o.value === parsed.method)
+    ) {
+      mkMethod.value = parsed.method;
     }
     mkStatus.value = res.status;
     mkHeaders.value = Object.entries(res.headers)
@@ -3834,7 +3989,10 @@ mkFetchBtn.addEventListener("click", () =>
 );
 
 mkBody.addEventListener("input", updateBodyHint);
-mkMatchType.addEventListener("change", updateUrlPlaceholder);
+mkMatchType.addEventListener("change", () => {
+  updateUrlPlaceholder();
+  if (!mkSegPicker.hidden) renderSegPicker();
+});
 
 /* ============================================================
    SESSION TAB — JWT Expiry Timer
@@ -4147,6 +4305,8 @@ registerMockAgent();
 /* Reconcile the page-local mock mirror with stored config —
    covers nukes / local clears that wiped it since last visit. */
 loadMockConfig().then((cfg) => {
-  if (cfg.domain) getCurrentTab().then((tab) => syncMocksToPage(tab, cfg));
+  if (cfg.domain) {
+    getCurrentTab().then((tab) => syncMocksToPage(tab, cfg.domain));
+  }
 });
 updateSelectionSummary();
