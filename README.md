@@ -1,51 +1,78 @@
 # TokenHop
 
-Hop cookies & storage across sites -- copy, paste, share, and debug with one click.
+Move login sessions and site data between environments — copy, paste, share, mock, and debug with one click.
 
-A Chrome extension for developers and QA teams to move auth tokens, localStorage, sessionStorage, IndexedDB, and Cache Storage between environments, clear site data, manage profiles, and track session expiry.
+A Chrome extension for developers and QA. Works on cookies, localStorage, sessionStorage, IndexedDB and Cache Storage.
+
+## Install
+
+1. Open `chrome://extensions/`
+2. Enable **Developer mode**
+3. **Load unpacked** → select this folder
+4. After code changes, click the reload icon on the extension card
 
 ## Tabs
 
 ### Cookies
 
-- **Copy / Paste** -- Transfer selected cookies + localStorage + sessionStorage + IndexedDB + Cache Storage between sites. Cookie operations work even on pages where Chrome blocks script injection (only storage types are skipped there, with a clear warning).
-- **View Stored Data** -- Inspect the snapshot in 5 sub-tabs (Cookies / Local / Session / IndexedDB / Cache), with per-cookie domain + path metadata and record previews.
-- **Select data** -- Per-site selection with toggle, copy, edit and delete per item, plus Select All. IndexedDB is selected per database (all object stores); Cache Storage is selected per cache.
+Copy and paste a site's data between environments.
+
+- **Select data** (header icon) — choose exactly what to copy: cookies, local/session storage keys, IndexedDB databases (per database), Cache Storage (per cache). Toggle, copy, edit or delete individual items.
+- **Copy / Paste** — transfers your selection between sites. Cookies still work on pages where Chrome blocks script access (storage types are skipped there with a warning).
+- **View Stored Data** — inspect the snapshot in 5 sub-tabs before pasting, with per-cookie domain/path metadata and record previews.
 
 ### Dev Tools
 
-- **Copy Shareable** -- Generate a `TH1:`/`TH1G:` string (gzipped) of selected data to share with teammates. A warning note reminds you the string contains raw tokens.
-- **Feed Data** -- Paste a shared `TH1:` string and apply it to the current site.
-- **Danger Zone** -- Clear Cookies / Local / Session / IndexedDB / Caches, Kill service workers, or **Nuke All** (full wipe incl. IndexedDB + caches + workers). Every destructive action requires confirmation.
+Share sessions and wipe site data.
+
+- **Copy Shareable** — packs your selection into a `TH1:` string (or `TH1G:` gzipped) for teammates. It contains raw tokens — share over trusted channels only.
+- **Feed Data** — paste a `TH1:` string to apply it to the current site.
+- **Danger Zone** — clear cookies / local / session / IndexedDB / caches, kill service workers, or **Nuke All** for a full wipe. All destructive actions ask for confirmation.
 
 ### Session
 
-- Auto-scans cookies + localStorage + sessionStorage for JWT tokens, including tokens nested one level inside JSON values.
-- Shows live countdown timer with color-coded expiry (green / amber / red).
-- Displays expiry date and issuer.
-- Token values are masked by default -- reveal or copy intentionally with the eye/copy icons.
+JWT expiry tracker.
+
+- Auto-scans cookies + both storages for JWTs (including one level inside JSON values).
+- Live countdown, color-coded green → amber → red, plus expiry date and issuer.
+- Tokens are masked; reveal or copy them deliberately via the icons.
 
 ### Profiles
 
-- Save named snapshots (Admin, QA, Dev) with full stored data.
+Named snapshots for quick account switching.
+
+- Save the current site's full data under a name (e.g. Admin, QA).
 - See item counts and **Preview** contents before loading.
-- Load / Delete with confirmation; overwrite prompts when a name is reused.
+- Load / delete with confirmation; saving over an existing name prompts.
 
 ### Mocks
 
-- **API Response Override** -- fake `fetch`/`XMLHttpRequest` responses per site. Add rules with a URL match — **Contains** (substring), **Wildcard** (`*` = anything, e.g. `/api/items/*/details`) or **Regex** (e.g. `/api/items/[^/]+/details`) — plus method, status code, headers, response body and optional delay.
-- **Fill from real response** -- paste a request URL, hit Fetch, and TokenHop calls it in-page (bypassing your mocks) to auto-fill status/headers/body — just edit what you need. GET endpoints only.
-- Rules show color-coded status pills (2xx/3xx/4xx/5xx) + method chips; a live JSON-validity hint on the body.
-- Rules persist per-domain, toggle individually or via the master switch, and are mirrored into the page's `localStorage` — a `document_start` MAIN-world agent (`mock-agent.js`) reads them on every intercepted call, so edits apply instantly and survive navigation.
-- Reload the page once after first enabling so early requests are caught. WebSockets and worker-internal fetches are not intercepted.
+Fake API responses without touching the backend.
 
-## Design
+- **Add a rule**: URL match + HTTP method + status code + headers + body + optional delay. The page's `fetch`/`XHR` calls get your response instead of the server's.
+- **URL match types** — `Contains` (substring), `Wildcard` (`*` = anything, e.g. `/api/items/*/details`), `Regex` (e.g. `/api/items/[^/]+/details`).
+- **Fill from real response** — paste a request URL → **Fetch** captures the live status/headers/body into the form (works while mocks are active; GET only). Just edit what you need.
+- Toggle rules individually or all at once with the master switch. Rules are saved per domain.
+- **Reload the page once** after enabling so early requests are caught. WebSockets and worker-internal requests aren't intercepted.
 
-TokenHop uses a single, mild professional design system defined entirely in `popup.css` — a neutral palette with one indigo accent, in **dark** (default) and **light** themes. Toggle via the moon/sun button in the header (before the Select-data button); the choice is persisted. No decorative layers.
+## Common workflows
 
-## Keyboard Shortcuts
+**Move your login to another environment**
+1. On site A: Select data → Copy
+2. On site B: Paste → reload → you're logged in
 
-These work while the extension popup is open and focused:
+**Share your session with a teammate**
+1. Copy → Dev Tools → Copy Shareable → send the `TH1:` string
+2. Teammate: Dev Tools → Feed Data → paste → Apply Data
+
+**Test an error state**
+1. Mocks → Add rule → URL `/api/items`, status `500`, body `{"error":"fail"}`
+2. Enable mocking → reload → the app sees a 500
+
+**Simulate a slow or future API**
+- Add a delay (ms) to a rule for loading states, or write the body for an endpoint that doesn't exist yet.
+
+## Keyboard shortcuts
 
 | Shortcut           | Action                                        |
 | ------------------ | --------------------------------------------- |
@@ -55,44 +82,25 @@ These work while the extension popup is open and focused:
 | `Left/Right Arrow` | Navigate between tabs (when a tab is focused) |
 | `Escape`           | Close dialog, stored-data view, or settings   |
 
-## Cookie fidelity
+## How it works
 
-Cookies are identified by `name|domain|path`, so same-named cookies on different paths stay distinct. Paste preserves `path`, `secure`, `httpOnly`, `sameSite` and `expirationDate`; domain cookies are only re-scoped when the target host actually belongs to that domain.
-
-## IndexedDB & Cache Storage fidelity
-
-- **IndexedDB** snapshots capture database schema (object stores, keyPaths, autoIncrement, indexes) plus every record. Values survive a tagged serialization covering Dates, Blobs, ArrayBuffers, typed arrays, Maps, Sets, RegExps and BigInts. On paste, missing object stores are recreated via a version bump and records are written into a `readwrite` transaction; auto-increment counters are not restored exactly.
-- **Cache Storage** snapshots capture each cache's request→response entries (status, headers, base64 body) and restore them via `cache.put`. Opaque responses are listed but not restorable.
-- **Nuke All** wipes IndexedDB and service workers at the browser level (`chrome.browsingData`) so it works even while other tabs hold the site open; caches are deleted in-page via `caches.delete`.
-
-## Install
-
-1. Open `chrome://extensions/`
-2. Enable **Developer mode**
-3. Click **Load unpacked** -- select the project folder
-4. For updates: click the reload icon on the extension card
-
-## Share Session with a Teammate
-
-1. Select data via **Select data** -- click **Copy** on site A
-2. Go to Dev Tools -- **Copy Shareable** -- `TH1:...` copied to clipboard
-3. Paste in Slack/Teams/email (only over trusted channels)
-4. Teammate opens TokenHop -- Dev Tools -- **Feed Data** -- paste -- **Apply Data**
+- **Fidelity** — cookies keep `path`, `secure`, `httpOnly`, `sameSite` and `expirationDate`. IndexedDB captures schema (stores, keyPaths, indexes) + every record through a serializer that survives Dates, Blobs, ArrayBuffers, Maps, Sets and BigInts; missing stores are recreated via version bump. Cache entries restore via `cache.put` (opaque responses can't be).
+- **Nuke All** — wipes at the browser level (`chrome.browsingData`), so it works even while other tabs hold the site open.
+- **Mocks** — a `document_start` MAIN-world script (`mock-agent.js`) patches `fetch`/`XMLHttpRequest` and reads rules from the page's `localStorage` on every call, so edits apply instantly and survive navigation.
+- **Design** — one tokenized design system (`popup.css`), dark + light themes toggled from the header moon/sun button.
 
 ## Tech
 
-- Chrome Extension Manifest V3
-- Vanilla JavaScript (async/await, no frameworks)
-- Permissions: `cookies`, `storage`, `scripting`, `browsingData` (+ `<all_urls>` host permission)
-- Content Security Policy locked to `self`
-- Dark/light design system (CSS variables, `data-theme` on body); all values rendered via DOM text nodes (XSS-safe)
+- Manifest V3, vanilla JS (no frameworks)
+- Permissions: `cookies`, `storage`, `scripting`, `browsingData` + `<all_urls>`
+- CSP locked to `self`; all values rendered via DOM text nodes (XSS-safe)
 
 ## Files
 
 ```
 manifest.json      -- Extension config + CSP
 popup.html         -- UI structure (ARIA-accessible)
-popup.css          -- Design system + all styling
+popup.css          -- Design tokens + all styling
 popup.js           -- All logic (async/await, modular sections)
 mock-agent.js      -- MAIN-world fetch/XHR interceptor for Mocks
 icon128.png        -- Extension icon
