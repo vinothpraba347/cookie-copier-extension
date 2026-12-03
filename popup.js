@@ -76,6 +76,9 @@ const mkSave = $("mkSave");
 const mkCancel = $("mkCancel");
 
 const sessionContent = $("sessionContent");
+const actRecBtn = $("actRecBtn");
+const actClearBtn = $("actClearBtn");
+const actList = $("actList");
 const selectionSummary = $("selectionSummary");
 const openSettingsBtn = $("openSettingsBtn");
 
@@ -570,13 +573,18 @@ function initTabGroup(selector, { onSwitch } = {}) {
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => activate(tab));
     tab.addEventListener("keydown", (e) => {
-      const idx = tabs.indexOf(tab);
+      /* Hidden tabs (e.g. Activity before unlock) are skipped in
+         arrow-key navigation. */
+      const visible = tabs.filter((t) => !t.hidden);
+      const idx = visible.indexOf(tab);
+      if (idx === -1) return;
       let target = null;
-      if (e.key === "ArrowRight") target = tabs[(idx + 1) % tabs.length];
+      if (e.key === "ArrowRight")
+        target = visible[(idx + 1) % visible.length];
       else if (e.key === "ArrowLeft")
-        target = tabs[(idx - 1 + tabs.length) % tabs.length];
-      else if (e.key === "Home") target = tabs[0];
-      else if (e.key === "End") target = tabs[tabs.length - 1];
+        target = visible[(idx - 1 + visible.length) % visible.length];
+      else if (e.key === "Home") target = visible[0];
+      else if (e.key === "End") target = visible[visible.length - 1];
       if (target) {
         e.preventDefault();
         target.focus();
@@ -591,11 +599,13 @@ function initTabGroup(selector, { onSwitch } = {}) {
 let sessionTimerInterval = null;
 let _sessionCountdownNodes = null;
 
-initTabGroup(".tab", {
+const mainTabs = initTabGroup(".tab", {
   onSwitch: (name) => {
     if (name === "session") renderSession();
     if (name === "profiles") renderProfiles();
     if (name === "mocks") renderMocks();
+    if (name === "activity") startActPoll();
+    else stopActPoll();
     if (name !== "session" && sessionTimerInterval) {
       clearInterval(sessionTimerInterval);
       sessionTimerInterval = null;
@@ -1505,6 +1515,7 @@ function renderCookieList(cookies, selected) {
     const nameEl = document.createElement("span");
     nameEl.className = "cookie-name";
     nameEl.textContent = desc.name;
+    nameEl.title = desc.name;
     const metaEl = document.createElement("span");
     metaEl.className = "cookie-meta";
     metaEl.textContent = `${desc.domain} · ${desc.path}`;
@@ -1709,6 +1720,7 @@ function renderStorageList(container, type, items, selected) {
     const label = document.createElement("span");
     label.className = "cookie-name";
     label.textContent = key;
+    label.title = key;
     nameWrap.appendChild(label);
 
     const actionsWrap = document.createElement("div");
@@ -1828,6 +1840,7 @@ function makeSelectRow({ title, meta, selected, onToggle, onCopy, onDelete }) {
   const nameEl = document.createElement("span");
   nameEl.className = "cookie-name";
   nameEl.textContent = title;
+  nameEl.title = title;
   nameWrap.appendChild(nameEl);
   if (meta) {
     const metaEl = document.createElement("span");
@@ -4259,6 +4272,233 @@ function updateSessionCountdowns() {
     else card.classList.add("safe");
   });
 }
+
+/* ============================================================
+   ACTIVITY — flight recorder timeline. The agent writes events to
+   localStorage.__thTraffic while __thRec === "1"; this tab polls
+   and renders them. Purely local — nothing is transmitted.
+   ============================================================ */
+let _actPoll = null;
+let _actOn = false;
+
+function readActState(tabId) {
+  return executeScript(tabId, () => {
+    let log = [];
+    try {
+      const a = JSON.parse(localStorage.getItem("__thTraffic") || "[]");
+      if (Array.isArray(a)) log = a;
+    } catch (_) {}
+    return { on: localStorage.getItem("__thRec") === "1", log };
+  });
+}
+
+function actStatusClass(s) {
+  if (!s || s >= 400) return "s-err";
+  if (s >= 300) return "s-warn";
+  return "s-ok";
+}
+
+/* Shortens a full URL to path+query for display; relative or
+   unparseable inputs pass through unchanged. */
+function actPath(u) {
+  try {
+    const url = new URL(u);
+    return url.pathname + url.search;
+  } catch (_) {
+    return String(u || "");
+  }
+}
+
+async function renderActivity() {
+  const tab = await getCurrentTab();
+  let state = { on: false, log: [] };
+  let err = null;
+  if (tab && tab.id) {
+    const r = await readActState(tab.id);
+    if (r && !r._error) state = r;
+    else err = (r && r._error) || "read failed";
+  } else {
+    err = "No active tab";
+  }
+
+  _actOn = state.on;
+  actRecBtn.textContent = _actOn ? "Stop" : "Start";
+  actRecBtn.classList.toggle("btn-danger-ghost", _actOn);
+  actRecBtn.classList.toggle("btn-primary", !_actOn);
+
+  actList.innerHTML = "";
+  if (err) {
+    actList.innerHTML =
+      '<div class="act-empty">Cannot read this page — restricted or not loaded yet.</div>';
+    return;
+  }
+  if (!state.log.length) {
+    actList.innerHTML = `<div class="act-empty">${
+      _actOn
+        ? "Recording — use the app; events appear here."
+        : "No events yet. Press Start, then use the app."
+    }</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  state.log
+    .slice()
+    .reverse()
+    .forEach((ev) => {
+      const row = document.createElement("div");
+      row.className = "act-row";
+      const kind = document.createElement("span");
+      const main = document.createElement("span");
+      main.className = "act-main";
+      const sub = document.createElement("span");
+      sub.className = "act-sub";
+      const time = ev.ts ? new Date(ev.ts).toLocaleTimeString() : "";
+
+      if (ev.t === "req") {
+        const isMock = ev.via === "mock";
+        kind.className = "act-kind" + (isMock ? " mock" : "");
+        kind.textContent = isMock ? "MOCK" : ev.m || "REQ";
+        main.textContent = actPath(ev.u);
+        main.title = `${ev.m || ""} ${ev.u}\n${time} · ${ev.s} · ${ev.ms}ms${
+          ev.via ? " · " + ev.via : ""
+        }`;
+        sub.classList.add(actStatusClass(ev.s));
+        sub.textContent = `${ev.s} · ${ev.ms}ms`;
+        row.appendChild(kind);
+        row.appendChild(main);
+        row.appendChild(sub);
+        if (!isMock) {
+          const mb = document.createElement("button");
+          mb.className = "btn btn-small btn-secondary act-mock-btn";
+          mb.type = "button";
+          mb.textContent = "Mock";
+          mb.title = "Create a mock rule from this response";
+          mb.addEventListener("click", () => mockFromEvent(ev));
+          row.appendChild(mb);
+        }
+      } else {
+        kind.className = "act-kind " + (ev.t || "");
+        kind.textContent = { ls: "LS", ss: "SS", cookie: "COOKIE" }[ev.t] || "EVT";
+        main.textContent = ev.k || "";
+        main.title =
+          ev.op === "set"
+            ? `set ${ev.k}\n${
+                ev.old != null ? "old: " + ev.old + "\n" : ""
+              }new: ${ev.v}\n${time}`
+            : `${ev.op || ""} ${ev.k}\n${time}`;
+        sub.textContent = ev.op || "";
+        row.appendChild(kind);
+        row.appendChild(main);
+        row.appendChild(sub);
+      }
+      frag.appendChild(row);
+    });
+  actList.appendChild(frag);
+}
+
+/* Pre-fills the mock form from a captured response, then hands off
+   to the Mocks tab for review + save. */
+async function mockFromEvent(ev) {
+  mainTabs.activate("mocks");
+  await openMockForm(null);
+  mkMatchType.value = "contains";
+  updateUrlPlaceholder();
+  mkUrl.value = actPath(ev.u);
+  mkMethod.value = ev.m || "ANY";
+  mkStatus.value = Math.min(599, Math.max(200, ev.s || 200));
+  mkHeaders.value = "content-type: " + (ev.ct || "application/json");
+  mkBody.value = ev.body || "";
+  updateBodyHint();
+  showStatus("Rule pre-filled from captured response — edit + Save.", "info");
+}
+
+actRecBtn.addEventListener("click", () =>
+  withBusy(actRecBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.id) {
+      showStatus("Could not detect the active tab.", "error");
+      return;
+    }
+    const next = !_actOn;
+    const r = await executeScript(
+      tab.id,
+      (v) => {
+        if (v) localStorage.setItem("__thRec", "1");
+        else localStorage.removeItem("__thRec");
+      },
+      [next],
+    );
+    if (r && r._error) {
+      showStatus(friendlyScriptError(r._error), "error");
+      return;
+    }
+    _actOn = next;
+    showStatus(
+      next
+        ? "Recording — use the app; events appear here."
+        : "Recording stopped.",
+      next ? "success" : "info",
+    );
+    renderActivity();
+  }),
+);
+
+actClearBtn.addEventListener("click", () =>
+  withBusy(actClearBtn, async () => {
+    const tab = await getCurrentTab();
+    if (!tab || !tab.id) return;
+    await executeScript(tab.id, () =>
+      localStorage.removeItem("__thTraffic"),
+    );
+    renderActivity();
+    showStatus("Timeline cleared.", "info");
+  }),
+);
+
+function startActPoll() {
+  renderActivity();
+  if (_actPoll) clearInterval(_actPoll);
+  _actPoll = setInterval(renderActivity, 1500);
+}
+
+function stopActPoll() {
+  if (_actPoll) {
+    clearInterval(_actPoll);
+    _actPoll = null;
+  }
+}
+
+/* Activity tab stays hidden until unlocked — triple-tap the logo
+   to reveal it for the popup session. */
+const logoMark = $("logoMark");
+const activityTab = $("tab-activity");
+let _logoClicks = 0;
+let _logoTimer = null;
+if (logoMark && activityTab) {
+  logoMark.addEventListener("click", () => {
+    _logoClicks++;
+    clearTimeout(_logoTimer);
+    _logoTimer = setTimeout(() => {
+      _logoClicks = 0;
+    }, 600);
+    if (_logoClicks >= 3) {
+      _logoClicks = 0;
+      /* The tab button stays hidden — only the panel opens, so the
+         nav keeps showing the same five tabs. */
+      const already = $("panel-activity").classList.contains("active");
+      mainTabs.activate("activity");
+      if (!already) showStatus("Activity unlocked.", "success");
+    }
+  });
+}
+
+/* Long names/keys render as one-line ellipsis — clicking toggles
+   full wrap so they can be read in place. */
+document.addEventListener("click", (e) => {
+  const name = e.target.closest(".cookie-name, .act-main");
+  if (name) name.classList.toggle("expanded");
+});
 
 /* ============================================================
    KEYBOARD SHORTCUTS (active while the popup is focused)

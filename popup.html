@@ -10,7 +10,7 @@
     <!-- Header -->
     <header class="header">
       <div class="brand">
-        <span class="logo" aria-hidden="true">
+        <span class="logo" id="logoMark" aria-hidden="true">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -276,6 +276,19 @@
         tabindex="-1"
       >
         Mocks
+      </button>
+      <button
+        type="button"
+        class="tab"
+        data-tab="activity"
+        role="tab"
+        id="tab-activity"
+        aria-selected="false"
+        aria-controls="panel-activity"
+        tabindex="-1"
+        hidden
+      >
+        Activity
       </button>
     </nav>
 
@@ -753,6 +766,29 @@
       </div>
     </section>
 
+    <!-- Tab 6: Activity -->
+    <section
+      class="tab-panel"
+      id="panel-activity"
+      role="tabpanel"
+      aria-labelledby="tab-activity"
+      tabindex="0"
+    >
+      <div class="section-label">Flight recorder</div>
+      <div class="action-row">
+        <button class="btn btn-primary" id="actRecBtn" type="button">
+          Start
+        </button>
+        <button class="btn btn-secondary" id="actClearBtn" type="button">
+          Clear
+        </button>
+      </div>
+      <p class="hint-text block-hint">
+        Records API calls + storage writes on this page. Passive — nothing
+        extra is sent. Max 100 events.
+      </p>
+      <div id="actList" class="act-list"></div>
+    </section>
 
     <!-- Status / toast -->
     <div class="status" id="status" role="status" aria-live="polite">

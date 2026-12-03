@@ -69,6 +69,112 @@
     );
   }
 
+  /* ---------- flight recorder ----------
+     Passive ring buffer in localStorage.__thTraffic — read by the
+     popup's Activity tab. __thRec === "1" arms it. All events are
+     observational: requests pass through untouched, storage writes
+     happen normally. Internal keys are never logged (the buffer
+     itself writes to localStorage — guards prevent self-logging). */
+  const REC_KEY = "__thRec";
+  const LOG_KEY = "__thTraffic";
+  const MAX_EVENTS = 100;
+  const BODY_CAP = 50000;
+  let _writing = false;
+
+  function recOn() {
+    try {
+      return localStorage.getItem(REC_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function pushEvent(ev) {
+    if (_writing) return;
+    _writing = true;
+    try {
+      let arr = [];
+      try {
+        arr = JSON.parse(localStorage.getItem(LOG_KEY) || "[]");
+        if (!Array.isArray(arr)) arr = [];
+      } catch (_) {}
+      arr.push(ev);
+      if (arr.length > MAX_EVENTS) arr = arr.slice(arr.length - MAX_EVENTS);
+      localStorage.setItem(LOG_KEY, JSON.stringify(arr));
+    } catch (_) {}
+    _writing = false;
+  }
+
+  const isTextish = (ct) =>
+    /json|text|xml|html|javascript|urlencoded|svg|csv/i.test(ct || "");
+
+  /* ---------- storage write hooks (prototype — covers LS + SS) ---------- */
+  const oSetItem = Storage.prototype.setItem;
+  const oRemoveItem = Storage.prototype.removeItem;
+  const oClear = Storage.prototype.clear;
+  const storeTag = (obj) =>
+    obj === window.sessionStorage ? "ss" : "ls";
+
+  Storage.prototype.setItem = function (k, v) {
+    if (recOn() && !String(k).startsWith("__th")) {
+      const old = this.getItem(k);
+      pushEvent({
+        t: storeTag(this),
+        op: "set",
+        k: String(k),
+        v: String(v).slice(0, 400),
+        old: old == null ? null : String(old).slice(0, 400),
+        ts: Date.now(),
+      });
+    }
+    return oSetItem.call(this, k, v);
+  };
+
+  Storage.prototype.removeItem = function (k) {
+    if (recOn() && !String(k).startsWith("__th")) {
+      pushEvent({
+        t: storeTag(this),
+        op: "del",
+        k: String(k),
+        ts: Date.now(),
+      });
+    }
+    return oRemoveItem.call(this, k);
+  };
+
+  Storage.prototype.clear = function () {
+    if (recOn()) {
+      pushEvent({ t: storeTag(this), op: "clear", k: "(all keys)", ts: Date.now() });
+    }
+    return oClear.call(this);
+  };
+
+  /* JS-side cookie writes (document.cookie = ...) — server-set and
+     httpOnly cookies can't be observed from here. */
+  const cookieDesc =
+    Object.getOwnPropertyDescriptor(Document.prototype, "cookie") ||
+    Object.getOwnPropertyDescriptor(HTMLDocument.prototype, "cookie");
+  if (cookieDesc && cookieDesc.set) {
+    try {
+      Object.defineProperty(document, "cookie", {
+        configurable: true,
+        get: cookieDesc.get,
+        set(v) {
+          if (recOn()) {
+            pushEvent({
+              t: "cookie",
+              op: "set",
+              k: String(v).split("=")[0].trim() || "(cookie)",
+              v: String(v).slice(0, 300),
+              ts: Date.now(),
+            });
+          }
+          return cookieDesc.set.call(this, v);
+        },
+      });
+    } catch (_) {}
+  }
+
   /* ---------- fetch ---------- */
   const ofetch = window.fetch;
   if (ofetch) {
@@ -78,7 +184,65 @@
       const method =
         (init && init.method) || (input && input.method) || "GET";
       const rule = findRule(rulesConfig(), url, method);
-      if (!rule) return ofetch.apply(this, arguments);
+      if (!rule) {
+        if (!recOn()) return ofetch.apply(this, arguments);
+        const t0 = Date.now();
+        return ofetch.apply(this, arguments).then(
+          (res) => {
+            try {
+              const rec = {
+                t: "req",
+                via: "fetch",
+                m: String(method).toUpperCase(),
+                u: String(url),
+                s: res.status,
+                ms: Date.now() - t0,
+                ts: t0,
+              };
+              const ct = res.headers.get("content-type") || "";
+              if (ct) rec.ct = ct.split(";")[0].trim();
+              if (isTextish(ct)) {
+                res
+                  .clone()
+                  .text()
+                  .then((txt) => {
+                    rec.body =
+                      txt.length > BODY_CAP ? txt.slice(0, BODY_CAP) : txt;
+                    if (txt.length > BODY_CAP) rec.trunc = true;
+                    pushEvent(rec);
+                  })
+                  .catch(() => pushEvent(rec));
+              } else {
+                pushEvent(rec);
+              }
+            } catch (_) {}
+            return res;
+          },
+          (err) => {
+            pushEvent({
+              t: "req",
+              via: "fetch",
+              m: String(method).toUpperCase(),
+              u: String(url),
+              s: 0,
+              ms: Date.now() - t0,
+              ts: t0,
+            });
+            throw err;
+          },
+        );
+      }
+      if (recOn()) {
+        pushEvent({
+          t: "req",
+          via: "mock",
+          m: String(method).toUpperCase(),
+          u: String(url),
+          s: clampStatus(rule.status),
+          ms: rule.delay || 0,
+          ts: Date.now(),
+        });
+      }
       const respond = () => {
         const isNullBody = rule.status === 204 || rule.status === 304;
         return new Response(
@@ -111,7 +275,48 @@
   XMLHttpRequest.prototype.send = function () {
     const meta = this.__th;
     const rule = meta && findRule(rulesConfig(), meta.url, meta.method);
-    if (!rule) return oSend.apply(this, arguments);
+    if (!rule) {
+      if (recOn() && meta) {
+        const t0 = Date.now();
+        const xhr = this;
+        xhr.addEventListener("loadend", () => {
+          try {
+            const rec = {
+              t: "req",
+              via: "xhr",
+              m: meta.method.toUpperCase(),
+              u: meta.url,
+              s: xhr.status,
+              ms: Date.now() - t0,
+              ts: t0,
+            };
+            try {
+              if (xhr.responseType === "" || xhr.responseType === "text") {
+                const txt = String(xhr.responseText || "");
+                if (txt) {
+                  rec.body = txt.slice(0, BODY_CAP);
+                  if (txt.length > BODY_CAP) rec.trunc = true;
+                }
+              }
+            } catch (_) {}
+            pushEvent(rec);
+          } catch (_) {}
+        });
+      }
+      return oSend.apply(this, arguments);
+    }
+
+    if (recOn() && meta) {
+      pushEvent({
+        t: "req",
+        via: "mock",
+        m: meta.method.toUpperCase(),
+        u: meta.url,
+        s: clampStatus(rule.status),
+        ms: rule.delay || 0,
+        ts: Date.now(),
+      });
+    }
 
     const xhr = this;
     const body = String(rule.body ?? "");

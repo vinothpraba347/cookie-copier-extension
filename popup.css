@@ -136,6 +136,7 @@ body {
   background: var(--accent-soft);
   color: var(--accent-hover);
   flex-shrink: 0;
+  cursor: pointer;
 }
 
 .logo svg {
@@ -207,6 +208,10 @@ body {
   gap: 2px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 12px;
+}
+
+.tab[hidden] {
+  display: none;
 }
 
 .tab {
@@ -566,8 +571,16 @@ body.settings-open .token-box {
 .cookie-toggle .cookie-name {
   font-size: 12px;
   color: var(--text);
-  word-break: break-all;
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cookie-toggle .cookie-name.expanded {
+  white-space: normal;
+  word-break: break-all;
 }
 
 .cookie-toggle .cookie-meta {
@@ -1557,6 +1570,102 @@ input[type="number"].text-input::-webkit-inner-spin-button {
 input[type="number"].text-input {
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+/* ---------- Flight recorder / Activity timeline ---------- */
+.act-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.act-empty {
+  padding: 16px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.act-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.act-row:last-child {
+  border-bottom: none;
+}
+
+.act-kind {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.act-kind.mock {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.act-kind.ls,
+.act-kind.ss {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.act-kind.cookie {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.act-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.act-main.expanded {
+  white-space: normal;
+  word-break: break-all;
+}
+
+.act-sub {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.act-sub.s-ok {
+  color: var(--success);
+}
+
+.act-sub.s-warn {
+  color: var(--warning);
+}
+
+.act-sub.s-err {
+  color: var(--error);
+}
+
+.act-mock-btn {
+  flex-shrink: 0;
 }
 
 /* ---------- Reduced motion ---------- */
