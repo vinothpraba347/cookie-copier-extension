@@ -1027,6 +1027,16 @@ textarea.text-input {
   color: var(--text-faint);
 }
 
+/* Shared-library chip — rule is enabled on multiple sites */
+.mock-sites {
+  font-size: 9px;
+  font-family: var(--font-mono);
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+}
+
 .mock-rule-off .cookie-name {
   color: var(--text-faint);
   text-decoration: line-through;

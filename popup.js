@@ -3443,15 +3443,67 @@ function mockKey(domain) {
   return `apiMocks_${domain}`;
 }
 
+/* Shared rule library: all rules live once in `mockRules`, each
+   carrying enabledSites: [domain, ...]. apiMocks_<domain> keeps only
+   the per-site master switch. A rule's effective enabled state on the
+   current site = enabledSites.includes(domain) — off by default on
+   sites it has never been toggled for. */
+const GLOBAL_RULES_KEY = "mockRules";
+
+let _mocksMigrated = false;
+
+/* One-time hoist: merges legacy per-domain apiMocks_<d>.rules into
+   the global list, tagging each rule with the domains where it was
+   enabled. Idempotent — skips entirely once mockRules exists. */
+async function migrateMockRules() {
+  if (_mocksMigrated) return;
+  _mocksMigrated = true;
+  const all = await getStorage(null);
+  if (Array.isArray(all[GLOBAL_RULES_KEY])) return;
+  const merged = new Map();
+  const order = [];
+  const masters = {};
+  Object.entries(all).forEach(([k, v]) => {
+    if (!k.startsWith("apiMocks_") || !v || typeof v !== "object") return;
+    const domain = k.slice("apiMocks_".length);
+    /* Rewrite every legacy key as master-switch-only — drops the
+       now-global rules copies so they can't linger as dead data. */
+    masters[k] = { enabled: v.enabled === true };
+    (Array.isArray(v.rules) ? v.rules : []).forEach((r) => {
+      if (!r || !r.id) return;
+      if (!merged.has(r.id)) {
+        const { enabled, ...rest } = r;
+        merged.set(r.id, { ...rest, enabledSites: [] });
+        order.push(r.id);
+      }
+      if (r.enabled !== false)
+        merged.get(r.id).enabledSites.push(domain);
+    });
+  });
+  await setStorage({
+    [GLOBAL_RULES_KEY]: order.map((id) => merged.get(id)),
+    ...masters,
+  });
+}
+
+/* Resolve a global rule's enabled flag for a specific domain. */
+function siteEnabled(rule, domain) {
+  return Array.isArray(rule.enabledSites) && rule.enabledSites.includes(domain);
+}
+
 async function loadMockConfig() {
   const domain = await getCurrentDomain();
   if (!domain) return { domain: null, enabled: false, rules: [] };
-  const result = await getStorage([mockKey(domain)]);
-  const cfg = result[mockKey(domain)] || {};
+  await migrateMockRules();
+  const result = await getStorage([mockKey(domain), GLOBAL_RULES_KEY]);
+  const dc = result[mockKey(domain)] || {};
+  const gRules = Array.isArray(result[GLOBAL_RULES_KEY])
+    ? result[GLOBAL_RULES_KEY]
+    : [];
   return {
     domain,
-    enabled: cfg.enabled === true,
-    rules: Array.isArray(cfg.rules) ? cfg.rules : [],
+    enabled: dc.enabled === true,
+    rules: gRules.map((r) => ({ ...r, enabled: siteEnabled(r, domain) })),
   };
 }
 
@@ -3463,11 +3515,18 @@ async function loadMockConfig() {
    write races where an old enabled:true payload landed last). */
 async function syncMocksToPage(tab, domain) {
   if (!tab || !tab.id || !chrome.scripting || !domain) return;
-  const result = await getStorage([mockKey(domain)]);
-  const cfg = result[mockKey(domain)] || {};
+  const result = await getStorage([mockKey(domain), GLOBAL_RULES_KEY]);
+  const dc = result[mockKey(domain)] || {};
+  const gRules = Array.isArray(result[GLOBAL_RULES_KEY])
+    ? result[GLOBAL_RULES_KEY]
+    : [];
+  const rules = gRules.map((r) => ({
+    ...r,
+    enabled: siteEnabled(r, domain),
+  }));
   const payload =
-    cfg.enabled === true && Array.isArray(cfg.rules) && cfg.rules.length > 0
-      ? { enabled: true, rules: cfg.rules }
+    dc.enabled === true && rules.length > 0
+      ? { enabled: true, rules }
       : null;
   /* Race a timeout — a hung/busy renderer can hold the injection
      callback forever, which used to freeze delete/toggle actions. */
@@ -3487,8 +3546,20 @@ async function syncMocksToPage(tab, domain) {
 }
 
 async function saveMockConfig(cfg) {
+  /* Translate each rule's resolved `enabled` flag into enabledSites
+     membership for the current domain, then persist globally. */
+  const rules = (cfg.rules || []).map((r) => {
+    const sites = new Set(
+      Array.isArray(r.enabledSites) ? r.enabledSites : [],
+    );
+    if (r.enabled !== false) sites.add(cfg.domain);
+    else sites.delete(cfg.domain);
+    const { enabled, ...rest } = r;
+    return { ...rest, enabledSites: [...sites] };
+  });
   await setStorage({
-    [mockKey(cfg.domain)]: { enabled: cfg.enabled, rules: cfg.rules },
+    [mockKey(cfg.domain)]: { enabled: cfg.enabled === true },
+    [GLOBAL_RULES_KEY]: rules,
   });
   /* Page mirror is best-effort — never block the UI on it. */
   getCurrentTab()
@@ -3772,6 +3843,14 @@ async function renderMocks() {
       delayEl.textContent = `${rule.delay}ms`;
       pills.appendChild(delayEl);
     }
+    /* Shared-library hint: shows when a rule is live on other sites too */
+    if (Array.isArray(rule.enabledSites) && rule.enabledSites.length > 1) {
+      const sitesEl = document.createElement("span");
+      sitesEl.className = "mock-sites";
+      sitesEl.textContent = `${rule.enabledSites.length} sites`;
+      sitesEl.title = "On: " + rule.enabledSites.join(", ");
+      pills.appendChild(sitesEl);
+    }
     nameWrap.appendChild(pills);
 
     const actionsWrap = document.createElement("div");
@@ -3867,6 +3946,9 @@ mkSave.addEventListener("click", () =>
       const i = cfg.rules.findIndex((r) => r.id === _editingMockId);
       if (i >= 0) {
         rule.enabled = cfg.rules[i].enabled !== false;
+        rule.enabledSites = Array.isArray(cfg.rules[i].enabledSites)
+          ? cfg.rules[i].enabledSites
+          : [];
         cfg.rules[i] = rule;
       } else {
         cfg.rules.push(rule);
